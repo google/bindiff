@@ -39,7 +39,7 @@ cmake "${src_dir}/bindiff" \
   "-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${KOKORO_ARTIFACTS_DIR}/git/googletest" \
   "-DFETCHCONTENT_SOURCE_DIR_IDASDK=${KOKORO_PIPER_DIR}/google3/third_party/idasdk" \
   "-DFETCHCONTENT_SOURCE_DIR_PROTOBUF=${KOKORO_ARTIFACTS_DIR}/git/protobuf" \
-  "-DFETCHCONTENT_SOURCE_DIR_SQLITE=${KOKORO_PIPER_DIR}/google3/third_party/sqlite/src" \
+  "-DFETCHCONTENT_SOURCE_DIR_SQLITE=${KOKORO_BLAZE_DIR}/sqlite/blaze-bin/third_party/sqlite/src" \
   "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_RULE_MESSAGES=OFF \
