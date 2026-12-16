@@ -145,11 +145,21 @@ absl::Status CallGraph::Read(const BinExport2& proto,
   std::vector<std::pair<Graph::edges_size_type, Graph::edges_size_type>> edges;
   edges.reserve(call_graph.edge_size());
   std::vector<EdgeInfo> properties(call_graph.edge_size());
-  for (int i = 0; i < call_graph.edge_size(); ++i) {
-    const Address source_address =
-        call_graph.vertex(call_graph.edge(i).source_vertex_index()).address();
-    const Address target_address =
-        call_graph.vertex(call_graph.edge(i).target_vertex_index()).address();
+  for (const BinExport2::CallGraph::Edge& edge : call_graph.edge()) {
+    const int source_index = edge.source_vertex_index();
+    if (source_index < 0 || source_index >= call_graph.vertex_size()) {
+      return absl::FailedPreconditionError(
+          absl::StrCat("Call graph edge source_vertex_index ", source_index,
+                       " out of range"));
+    }
+    const int target_index = edge.target_vertex_index();
+    if (target_index < 0 || target_index >= call_graph.vertex_size()) {
+      return absl::FailedPreconditionError(
+          absl::StrCat("Call graph edge target_vertex_index ", target_index,
+                       " out of range"));
+    }
+    const Address source_address = call_graph.vertex(source_index).address();
+    const Address target_address = call_graph.vertex(target_index).address();
     const auto source = std::lower_bound(temp_addresses.begin(),
                                          temp_addresses.end(), source_address);
     const auto target = std::lower_bound(temp_addresses.begin(),

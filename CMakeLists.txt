@@ -289,6 +289,8 @@ if(BUILD_TESTING AND BINDIFF_BUILD_TESTING)
 
   add_executable(call_graph_test call_graph_test.cc)
   target_link_libraries(call_graph_test
+    absl::status
+    absl::status_matchers
     bindiff_test_util
     bindiff_test_base
     bindiff_shared

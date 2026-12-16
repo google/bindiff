@@ -15,6 +15,7 @@
 #include "third_party/zynamics/bindiff/call_graph.h"
 
 #include <boost/graph/compressed_sparse_row_graph.hpp>  // NOLINT
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
@@ -22,15 +23,21 @@
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "third_party/absl/status/status.h"
+#include "third_party/absl/status/status_matchers.h"
 #include "third_party/zynamics/bindiff/instruction.h"
 #include "third_party/zynamics/bindiff/test_util.h"
+#include "third_party/zynamics/binexport/binexport2.pb.h"
 #include "third_party/zynamics/binexport/util/types.h"
 
 namespace security::bindiff {
 namespace {
 
+using ::absl_testing::IsOk;
+using ::absl_testing::StatusIs;
 using ::testing::DoubleNear;
 using ::testing::Eq;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::IsTrue;
 using ::testing::Ne;
@@ -146,6 +153,74 @@ TEST_F(SimpleCallGraphTest, TopologyValid) {
   ASSERT_THAT(func_b, Ne(CallGraph::kInvalidVertex));
 
   EXPECT_THAT(call_graph_.FindEdge(func_b, func_a).second, IsTrue());
+}
+
+BinExport2 MakeValidCallGraphProto() {
+  BinExport2 proto;
+  proto.mutable_meta_information()->set_executable_name("test");
+  auto* cg = proto.mutable_call_graph();
+  cg->add_vertex()->set_address(0x1000);
+  cg->add_vertex()->set_address(0x2000);
+  auto* edge = cg->add_edge();
+  edge->set_source_vertex_index(1);
+  edge->set_target_vertex_index(0);
+  return proto;
+}
+
+TEST(CallGraphReadTest, ValidProto) {
+  CallGraph call_graph;
+  ASSERT_THAT(call_graph.Read(MakeValidCallGraphProto(), "test.BinExport"),
+              IsOk());
+
+  EXPECT_THAT(boost::num_vertices(call_graph.GetGraph()), Eq(2));
+  EXPECT_THAT(boost::num_edges(call_graph.GetGraph()), Eq(1));
+
+  const auto func_a = call_graph.GetVertex(0x1000);
+  ASSERT_THAT(func_a, Ne(CallGraph::kInvalidVertex));
+  const auto func_b = call_graph.GetVertex(0x2000);
+  ASSERT_THAT(func_b, Ne(CallGraph::kInvalidVertex));
+  EXPECT_THAT(call_graph.FindEdge(func_b, func_a).second, IsTrue());
+}
+
+TEST(CallGraphReadTest, SourceVertexIndexOutOfRange) {
+  for (const int32_t bad_index : {-1, 2, std::numeric_limits<int32_t>::min(),
+                                  std::numeric_limits<int32_t>::max()}) {
+    BinExport2 proto = MakeValidCallGraphProto();
+    proto.mutable_call_graph()->mutable_edge(0)->set_source_vertex_index(
+        bad_index);
+
+    CallGraph call_graph;
+    EXPECT_THAT(call_graph.Read(proto, "test.BinExport"),
+                StatusIs(absl::StatusCode::kFailedPrecondition,
+                         HasSubstr("source_vertex_index")));
+    EXPECT_THAT(boost::num_vertices(call_graph.GetGraph()), Eq(0));
+  }
+}
+
+TEST(CallGraphReadTest, TargetVertexIndexOutOfRange) {
+  for (const int32_t bad_index : {-1, 2, std::numeric_limits<int32_t>::min(),
+                                  std::numeric_limits<int32_t>::max()}) {
+    BinExport2 proto = MakeValidCallGraphProto();
+    proto.mutable_call_graph()->mutable_edge(0)->set_target_vertex_index(
+        bad_index);
+
+    CallGraph call_graph;
+    EXPECT_THAT(call_graph.Read(proto, "test.BinExport"),
+                StatusIs(absl::StatusCode::kFailedPrecondition,
+                         HasSubstr("target_vertex_index")));
+    EXPECT_THAT(boost::num_vertices(call_graph.GetGraph()), Eq(0));
+  }
+}
+
+TEST(CallGraphReadTest, EdgeWithNoVertices) {
+  BinExport2 proto;
+  proto.mutable_call_graph()->add_edge();
+
+  CallGraph call_graph;
+  EXPECT_THAT(call_graph.Read(proto, "test.BinExport"),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("source_vertex_index")));
+  EXPECT_THAT(boost::num_vertices(call_graph.GetGraph()), Eq(0));
 }
 
 }  // namespace
