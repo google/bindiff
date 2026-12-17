@@ -33,6 +33,11 @@ without launching the application.
 
 ## Local and release inputs
 
+To populate a dependency cache before mounting a private SDK, run
+`gradle -p java resolveDependencies` without the yFiles environment variables.
+This resolves public dependencies only. Compiling the UI still requires
+`YFILES_SWING_JAR`.
+
 The local SDK is used only for compilation, tests and `:ui:run`. Neither the
 SDK nor the private resource directory is included in the development JARs
 or archives. Use the Gradle run task, not a standalone development archive.

@@ -30,12 +30,16 @@ apply plugin: 'com.gradleup.shadow'
 def swingJar = providers.environmentVariable('YFILES_SWING_JAR')
 def releaseRules = providers.environmentVariable('YFILES_SWING_RELEASE_CONFIG')
 def swingResources = providers.environmentVariable('YFILES_SWING_RESOURCES')
-def sdk = files(swingJar.orElse('').map { path ->
-    if (!path || !file(path).isFile()) {
-        throw new GradleException('Set YFILES_SWING_JAR to the local yFiles for Java Swing Complete JAR.')
+def sdk = files(swingJar.orElse([]))
+
+// The offline image caches public dependencies before the private SDK is mounted.
+tasks.named('compileJava', JavaCompile) {
+    doFirst {
+        if (sdk.isEmpty() || !sdk.singleFile.isFile()) {
+            throw new GradleException('Set YFILES_SWING_JAR to the local yFiles for Java Swing Complete JAR.')
+        }
     }
-    file(path)
-})
+}
 
 protobuf {
     // Configure the protoc executable
