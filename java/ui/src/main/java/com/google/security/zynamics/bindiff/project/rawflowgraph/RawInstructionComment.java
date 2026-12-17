@@ -20,11 +20,21 @@ import com.google.security.zynamics.zylib.gui.zygraph.realizers.ECommentPlacemen
 
 public class RawInstructionComment {
   private final ECommentPlacement commentPlacement;
+  private final String originalText;
   private String text;
-  private boolean modified = false;
+  private String savedText;
+
+  RawInstructionComment(RawInstructionComment source) {
+    commentPlacement = source.commentPlacement;
+    originalText = source.originalText;
+    savedText = source.savedText;
+    text = source.text;
+  }
 
   public RawInstructionComment(final String text, final ECommentPlacement commentPlacement) {
     this.text = checkNotNull(text);
+    originalText = text;
+    savedText = text;
     this.commentPlacement = commentPlacement;
   }
 
@@ -32,8 +42,16 @@ public class RawInstructionComment {
     return text;
   }
 
+  public boolean overridesOriginal() {
+    return !originalText.equals(text);
+  }
+
   public boolean isModified() {
-    return modified;
+    return !savedText.equals(text);
+  }
+
+  public void markSaved() {
+    savedText = text;
   }
 
   public ECommentPlacement getPlacement() {
@@ -41,7 +59,6 @@ public class RawInstructionComment {
   }
 
   public void setText(final String text) {
-    this.text = text;
-    modified = true;
+    this.text = checkNotNull(text);
   }
 }

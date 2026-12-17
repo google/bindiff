@@ -16,7 +16,6 @@ package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
-import com.google.security.zynamics.bindiff.graph.AbstractGraphsContainer;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.indegrees.IndegreeCriterionCreator;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.nodecolor.ColorCriterionCreator;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.outdegree.OutDegreeCriterionCreator;
@@ -25,21 +24,27 @@ import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.condition
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.text.TextCriterionCreator;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.visibility.VisibilityCriterionCreator;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.CriterionCreator;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /** Provides all available individual criteria for the criteria dialog. */
 public final class CriteriaFactory {
-  private final AbstractGraphsContainer graphs;
+  private final Supplier<List<Color>> colors;
+  private final Function<IViewNode<?>, String> label;
 
-  public CriteriaFactory(final AbstractGraphsContainer graphs) {
-    this.graphs = checkNotNull(graphs);
+  public CriteriaFactory(Supplier<List<Color>> colors, Function<IViewNode<?>, String> label) {
+    this.colors = colors;
+    this.label = checkNotNull(label);
   }
 
   public List<CriterionCreator> getConditions() {
     final List<CriterionCreator> conditions = new ArrayList<>(7);
-    conditions.add(new TextCriterionCreator());
-    conditions.add(new ColorCriterionCreator(graphs));
+    conditions.add(new TextCriterionCreator(label));
+    conditions.add(new ColorCriterionCreator(colors));
     conditions.add(new IndegreeCriterionCreator());
     conditions.add(new OutDegreeCriterionCreator());
     conditions.add(new RecursionCriterionCreator());

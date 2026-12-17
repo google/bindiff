@@ -19,24 +19,24 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import com.google.security.zynamics.bindiff.enums.EMatchState;
 import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.enums.EViewType;
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.types.graphs.MutableDirectedGraph;
 import java.util.Date;
+import java.util.Objects;
 
 /** Base class for storing view related metadata. */
 public abstract class ViewData {
-  private final GraphsContainer graphs;
+  private Diff diff;
   private String viewName;
   private String viewComment;
   private Date creationDate;
   private Date modificationDate;
   private final EViewType viewType;
 
-  public ViewData(final GraphsContainer graphs, final String name, final EViewType viewType) {
-    this.graphs = checkNotNull(graphs);
+  protected ViewData(final Diff diff, final String name, final EViewType viewType) {
+    this.diff = checkNotNull(diff);
     this.viewName = checkNotNull(name);
     this.viewType = viewType;
     this.viewComment = "";
@@ -44,12 +44,7 @@ public abstract class ViewData {
     this.modificationDate = null;
   }
 
-  public static String getViewName(final GraphsContainer graphs) {
-    final Diff diff = graphs.getDiff();
-
-    final IAddress priFunctionAddr = graphs.getPrimaryGraph().getFunctionAddress();
-    final IAddress secFunctionAddr = graphs.getSecondaryGraph().getFunctionAddress();
-
+  static String getViewName(Diff diff, IAddress priFunctionAddr, IAddress secFunctionAddr) {
     String priName = diff.getMetadata().getDisplayName(ESide.PRIMARY);
     if (priFunctionAddr != null) {
       final RawFunction function = diff.getFunction(priFunctionAddr, ESide.PRIMARY);
@@ -87,8 +82,23 @@ public abstract class ViewData {
     return creationDate;
   }
 
-  public GraphsContainer getGraphs() {
-    return graphs;
+  public Diff getDiff() {
+    return diff;
+  }
+
+  /** A Save As transfers the same open view to the newly created diff. */
+  public final void moveTo(Diff target) {
+    checkNotNull(target);
+    if (diff != target) {
+      diff.getViewManager().removeView(this);
+      diff = target;
+      target.getViewManager().addView(this);
+    }
+  }
+
+  public boolean hasAddresses(IAddress primary, IAddress secondary) {
+    return Objects.equals(getAddress(ESide.PRIMARY), primary)
+        && Objects.equals(getAddress(ESide.SECONDARY), secondary);
   }
 
   public EMatchState getMatchState() {

@@ -17,24 +17,29 @@ package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.menubar;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewCommands;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewCommands.SearchOption;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.JumpToAddressAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SearchAction;
 import com.google.security.zynamics.bindiff.utils.GuiUtils;
 import java.awt.Toolkit;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JSeparator;
 
 public class SearchMenu extends JMenu {
 
-  public SearchMenu(final ViewTabPanelFunctions controller) {
+  private final JMenuItem results;
+  private final JMenuItem clear;
+
+  public SearchMenu(final GraphViewCommands controller) {
     super("Search");
     setMnemonic('A');
 
-    final int CTRL_MASK = Toolkit.getDefaultToolkit().getMenuShortcutKeyMask();
+    final int CTRL_MASK = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
     checkNotNull(controller);
 
     final JMenuItem jumpToPrimaryAddress =
@@ -61,5 +66,28 @@ public class SearchMenu extends JMenu {
     add(new JSeparator());
     add(jumpToPrimaryAddress);
     add(jumpToSecondaryAddress);
+    addSeparator();
+    addOption(controller, "Regular Expression", SearchOption.REGEX);
+    addOption(controller, "Case Sensitive", SearchOption.CASE_SENSITIVE);
+    addOption(controller, "Visible Only", SearchOption.VISIBLE_ONLY);
+    addOption(controller, "Selected Only", SearchOption.SELECTED_ONLY);
+    addSeparator();
+    results =
+        add(
+            GuiUtils.buildMenuItem(
+                "Search Results...", 'R', event -> controller.showSearchResults()));
+    clear = add(GuiUtils.buildMenuItem("Clear Results", 'C', event -> controller.clearSearch()));
+    setResultsAvailable(false);
+  }
+
+  private void addOption(GraphViewCommands controller, String name, SearchOption option) {
+    var item = new JCheckBoxMenuItem(name);
+    item.addActionListener(e -> controller.setSearchOption(option, item.isSelected()));
+    add(item);
+  }
+
+  public void setResultsAvailable(boolean available) {
+    results.setEnabled(available);
+    clear.setEnabled(available);
   }
 }

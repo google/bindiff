@@ -118,6 +118,7 @@ public class GraphSettings extends AbstractZyGraphSettings {
 
   public void removeListener(final IGraphSettingsChangedListener listener) {
     try {
+      settingsListeners.removeListener(listener);
       layoutSettings.removeListener(listener);
       proximitySettings.removeListener(listener);
       displaySettings.removeListener(listener);

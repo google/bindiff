@@ -14,11 +14,12 @@
 
 package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.text;
 
-import com.google.security.zynamics.bindiff.graph.searchers.NodeSearcher;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.ConditionCriterion;
 import com.google.security.zynamics.bindiff.utils.ResourceUtils;
-import com.google.security.zynamics.zylib.gui.zygraph.nodes.CViewNode;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.nodes.ZyGraphNode;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JPanel;
@@ -28,6 +29,12 @@ public class TextCriterion extends ConditionCriterion {
       ResourceUtils.getImageIcon("data/selectbycriteriaicons/text-condition.png");
 
   private final TextCriterionPanel panel = new TextCriterionPanel(this);
+
+  private final Function<IViewNode<?>, String> label;
+
+  public TextCriterion(Function<IViewNode<?>, String> label) {
+    this.label = label;
+  }
 
   @Override
   public String getCriterionDescription() {
@@ -45,11 +52,30 @@ public class TextCriterion extends ConditionCriterion {
   }
 
   @Override
-  public boolean matches(final ZyGraphNode<? extends CViewNode<?>> node) {
-    return NodeSearcher.search(
-                node, panel.getText(), panel.isRegularExpression(), panel.isCaseSensitive())
-            .size()
-        != 0;
+  public Predicate<IViewNode<?>> predicate() {
+    String query = panel.getText();
+    if (query.isEmpty()) {
+      return node -> false;
+    }
+    int flags = panel.isRegularExpression() ? 0 : Pattern.LITERAL;
+    if (!panel.isCaseSensitive()) {
+      flags |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    }
+    var pattern = Pattern.compile(query, flags);
+    return node ->
+        label
+            .apply(node)
+            .lines()
+            .anyMatch(
+                line -> {
+                  var matcher = pattern.matcher(line);
+                  while (matcher.find()) {
+                    if (matcher.start() != matcher.end()) {
+                      return true;
+                    }
+                  }
+                  return false;
+                });
   }
 
   public void update() {

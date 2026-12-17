@@ -23,7 +23,7 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
 
 public class RecursionCriterionPanel extends JPanel {
-  private final JComboBox<String> recursionBox = new JComboBox<>();
+  private final JComboBox<RecursionState> recursionBox = new JComboBox<>(RecursionState.values());
 
   private final InternalComboboxListener comboboxListener = new InternalComboboxListener();
 
@@ -45,9 +45,6 @@ public class RecursionCriterionPanel extends JPanel {
 
     final JPanel comboPanel = new JPanel(new BorderLayout());
     comboPanel.setBorder(new EmptyBorder(5, 5, 5, 5));
-
-    recursionBox.addItem(RecursionState.IS_RECURSION.toString());
-    recursionBox.addItem(RecursionState.IS_NOT_RECURSION.toString());
 
     comboPanel.add(recursionBox, BorderLayout.CENTER);
 

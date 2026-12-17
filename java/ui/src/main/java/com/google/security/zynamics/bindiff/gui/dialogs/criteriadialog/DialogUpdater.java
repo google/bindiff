@@ -71,6 +71,7 @@ public class DialogUpdater {
     jtree.addTreeSelectionListener(treeSelectionListener);
 
     ctree.addListener(treeCriterionListener);
+    jtree.setSelectionRow(0);
   }
 
   private void updateDefineConditionPanel(final AbstractCriterionTreeNode node) {
@@ -92,7 +93,15 @@ public class DialogUpdater {
       defineConditionPanel.add(defaultPanel, BorderLayout.CENTER);
     }
 
-    defineConditionPanel.updateUI();
+    defineConditionPanel.revalidate();
+    defineConditionPanel.repaint();
+  }
+
+  void refreshSelection() {
+    var node = (AbstractCriterionTreeNode) jtree.getLastSelectedPathComponent();
+    if (node != null) {
+      updateDefineConditionPanel(node);
+    }
   }
 
   public void delete() {
@@ -124,6 +133,9 @@ public class DialogUpdater {
       while (nodes.hasMoreElements()) {
         final AbstractCriterionTreeNode node = (AbstractCriterionTreeNode) nodes.nextElement();
 
+        if (!node.getCriterion().getType().isOperator()) {
+          continue;
+        }
         final JPanel panel = node.getCriterion().getCriterionPanel();
 
         if (panel instanceof AbstractOperatorPanel) {
@@ -142,8 +154,6 @@ public class DialogUpdater {
             infoField.setText(((AbstractOperatorPanel) panel).getInvalidInfoString());
           }
         }
-
-        panel.updateUI();
       }
     }
 
@@ -179,7 +189,7 @@ public class DialogUpdater {
   private class InternalTreeSelectionListener implements TreeSelectionListener {
     @Override
     public void valueChanged(final TreeSelectionEvent event) {
-      final TreePath path = event.getPath();
+      final TreePath path = jtree.getSelectionPath();
 
       if (path == null) {
         addConditionButton.setEnabled(false);
@@ -188,22 +198,12 @@ public class DialogUpdater {
         final AbstractCriterionTreeNode selectedNode =
             (AbstractCriterionTreeNode) path.getLastPathComponent();
 
-        boolean enable = selectedNode.allowAppend(CriterionType.CONDITION);
-        if (!enable) {
-          if (selectedNode.getLevel() > 0) {
-            final AbstractCriterionTreeNode parentNode =
-                (AbstractCriterionTreeNode) selectedNode.getParent();
-
-            if (parentNode.getLevel() != 0) {
-              if (parentNode.getCriterion().getType() != CriterionType.NOT
-                  && selectedNode.getCriterion().getType() != CriterionType.NOT) {
-                enable = true;
-              }
-            }
-          }
+        var parent = selectedNode;
+        if (!selectedNode.isRoot()
+            && selectedNode.getCriterion().getType() == CriterionType.CONDITION) {
+          parent = (AbstractCriterionTreeNode) selectedNode.getParent();
         }
-
-        addConditionButton.setEnabled(enable);
+        addConditionButton.setEnabled(parent.allowAppend(CriterionType.CONDITION));
         updateDefineConditionPanel(selectedNode);
       }
     }

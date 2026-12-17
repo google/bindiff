@@ -14,24 +14,22 @@
 
 package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.nodecolor;
 
-import static com.google.common.base.Preconditions.checkNotNull;
-
-import com.google.security.zynamics.bindiff.graph.AbstractGraphsContainer;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.Criterion;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.CriterionCreator;
+import java.awt.Color;
+import java.util.List;
+import java.util.function.Supplier;
 
 public class ColorCriterionCreator implements CriterionCreator {
-  private final AbstractGraphsContainer graphs;
+  private final Supplier<List<Color>> colors;
 
-  public ColorCriterionCreator(final AbstractGraphsContainer graphs) {
-    checkNotNull(graphs);
-
-    this.graphs = graphs;
+  public ColorCriterionCreator(final Supplier<List<Color>> colors) {
+    this.colors = colors;
   }
 
   @Override
   public Criterion createCriterion() {
-    return new ColorCriterion(graphs);
+    return new ColorCriterion(colors);
   }
 
   @Override

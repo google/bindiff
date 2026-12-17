@@ -14,82 +14,123 @@
 
 package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel;
 
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
-import com.google.security.zynamics.bindiff.graph.SuperGraph;
-import com.google.security.zynamics.bindiff.graph.eventhandlers.GraphLayoutEventHandler;
-import com.google.security.zynamics.bindiff.graph.helpers.GraphViewFitter;
-import com.google.security.zynamics.bindiff.graph.helpers.GraphZoomer;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.viewpanel.CNormalViewPanel;
-import com.google.security.zynamics.zylib.gui.ProgressDialogs.CEndlessHelperThread;
-import java.awt.Dimension;
-import javax.swing.ScrollPaneConstants;
-import y.view.Graph2DView;
+import com.google.common.util.concurrent.Uninterruptibles;
+import com.google.security.zynamics.bindiff.exceptions.GraphCreationException;
+import com.google.security.zynamics.zylib.disassembly.IAddress;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
 
-public class ViewTabPanelInitializer {
-  private static void configureScrollPanes(final GraphsContainer graphs) {
-    final boolean scrollbars = graphs.getSettings().getShowScrollbars();
+/** Opens the graph panes in the order required by their layout and viewport sizes. */
+public final class ViewTabPanelInitializer {
+  private ViewTabPanelInitializer() {}
 
-    int horizontalState = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER;
-    int verticalState = ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER;
-
-    if (scrollbars) {
-      horizontalState = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_ALWAYS;
-      verticalState = ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS;
+  /** A loader must not finish (even if interrupted) while its tab is still being installed. */
+  public static <T> T onEdt(Supplier<T> operation) throws GraphCreationException {
+    var task = new FutureTask<>(operation::get);
+    if (SwingUtilities.isEventDispatchThread()) {
+      task.run();
+    } else {
+      SwingUtilities.invokeLater(task);
     }
-
-    graphs.getPrimaryGraph().getEditMode().setAdjustScrollBarPolicy(scrollbars);
-    graphs.getSecondaryGraph().getEditMode().setAdjustScrollBarPolicy(scrollbars);
-    graphs.getCombinedGraph().getEditMode().setAdjustScrollBarPolicy(scrollbars);
-
-    graphs.getPrimaryGraph().getView().setHorizontalScrollBarPolicy(horizontalState);
-    graphs.getSecondaryGraph().getView().setHorizontalScrollBarPolicy(horizontalState);
-    graphs.getCombinedGraph().getView().setHorizontalScrollBarPolicy(horizontalState);
-    graphs.getPrimaryGraph().getView().setVerticalScrollBarPolicy(verticalState);
-    graphs.getSecondaryGraph().getView().setVerticalScrollBarPolicy(verticalState);
-    graphs.getCombinedGraph().getView().setVerticalScrollBarPolicy(verticalState);
+    try {
+      return Uninterruptibles.getUninterruptibly(task);
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof Error) {
+        throw (Error) cause;
+      }
+      throw new GraphCreationException(
+          cause instanceof Exception ? (Exception) cause : e,
+          "An error occurred while initializing the graph.");
+    }
   }
 
-  private static void setDoubleBufferedGraphViews(final GraphsContainer graphs) {
-    graphs.getPrimaryGraph().getView().setDoubleBuffered(true);
-    graphs.getSecondaryGraph().getView().setDoubleBuffered(true);
-    graphs.getCombinedGraph().getView().setDoubleBuffered(true);
+  public static void onEdt(Runnable operation) throws GraphCreationException {
+    onEdt(
+        () -> {
+          operation.run();
+          return null;
+        });
   }
 
-  public static void centerCombinedGraph(
-      final GraphsContainer graphs, final ViewTabPanel viewPanel) {
-    // ensures that the combined graph is positioned in the middle of the combined view
-    final Graph2DView combinedYView = graphs.getCombinedGraph().getView();
-
-    final CNormalViewPanel normalViewPanel = viewPanel.getNormalViewPanel();
-
-    final int wNormal = normalViewPanel.getSize().width;
-    final int hNormal = normalViewPanel.getSize().height;
-
-    final long w = Math.round(wNormal * (1.0 - GraphPanel.COMBINED_MAIN_DIVIDER_WIDTH));
-    final long h = Math.round(hNormal * 1.0);
-    combinedYView.setSize((int) w, (int) h);
-    combinedYView.setPreferredSize(new Dimension((int) w, (int) h));
-
-    combinedYView.fitWorldRect();
-    combinedYView.fitContent();
-
-    combinedYView.setZoom(
-        graphs.getCombinedGraph().getView().getZoom() * GraphZoomer.ZOOM_OUT_FACTOR);
+  private static void add(
+      GraphViewTab tab, Consumer<GraphViewTab> addTab, Consumer<GraphViewTab> removeTab) {
+    addTab.accept(tab);
+    tab.registerView(removeTab);
   }
 
-  public static void centerSingleGraphs(final SuperGraph superGraph) {
-    GraphViewFitter.adoptSuperViewCanvasProperties(superGraph);
-    GraphViewFitter.fitSingleViewToSuperViewContent(superGraph);
+  /** A call graph must be selected before its requested function can be centered. */
+  public static void openCallGraph(
+      GraphViewTab tab,
+      IAddress primaryAddress,
+      Consumer<String> progress,
+      Consumer<GraphViewTab> addTab,
+      Consumer<GraphViewTab> removeTab,
+      Consumer<GraphViewTab> selectTab)
+      throws GraphCreationException {
+    open(
+        tab,
+        progress,
+        addTab,
+        removeTab,
+        () -> {
+          selectTab.accept(tab);
+          tab.getController().focusCallGraph(primaryAddress);
+        });
   }
 
-  public static void initialize(final GraphsContainer graphs, final CEndlessHelperThread thread) {
-    thread.setDescription("Configuring view...");
-    configureScrollPanes(graphs);
-    setDoubleBufferedGraphViews(graphs);
-
-    thread.setDescription("Layouting graphs...");
-
-    GraphLayoutEventHandler.handleInitialLayoutEvent(graphs.getCombinedGraph());
+  /** Call views need a parent during layout. Flow views need their final size for the first fit. */
+  public static void open(
+      GraphViewTab tab,
+      Consumer<String> progress,
+      Consumer<GraphViewTab> addTab,
+      Consumer<GraphViewTab> removeTab,
+      Runnable selectTab)
+      throws GraphCreationException {
+    try {
+      var commands =
+          onEdt(
+              () -> {
+                if (tab.getView().isCallGraphView()) {
+                  add(tab, addTab, removeTab);
+                  progress.accept("Creating view...");
+                }
+                progress.accept("Configuring view...");
+                var controller = tab.getController();
+                controller.configureViews();
+                progress.accept("Laying out graphs...");
+                return controller;
+              });
+      commands.applyInitialLayout();
+      onEdt(
+          () -> {
+            if (tab.getView() == null) {
+              // The user closed the call tab while its layout was running.
+              return;
+            }
+            if (tab.getView().isFlowGraphView()) {
+              add(tab, addTab, removeTab);
+            }
+            // Workspace call graphs have no requested function. Fit before any explicit focus.
+            commands.centerInitialGraphs();
+            selectTab.run();
+          });
+    } catch (GraphCreationException | RuntimeException | Error failure) {
+      try {
+        onEdt(() -> tab.detach(removeTab));
+      } catch (GraphCreationException | RuntimeException | Error cleanup) {
+        if (cleanup != failure) {
+          failure.addSuppressed(cleanup);
+        }
+      }
+      if (failure instanceof RuntimeException) {
+        throw new GraphCreationException(
+            (RuntimeException) failure, "An error occurred while initializing the graph.");
+      }
+      throw failure;
+    }
   }
 }

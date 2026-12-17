@@ -14,7 +14,7 @@
 
 package com.google.security.zynamics.bindiff.gui.components;
 
-import java.awt.Toolkit;
+import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
@@ -111,7 +111,10 @@ public class TextComponentUtils {
 
   /** A popup menu with default actions for undo and clipboard operations. */
   public static class DefaultEditorPopupMenu extends JPopupMenu {
+    private final TextAction paste;
+
     public DefaultEditorPopupMenu(EditorActions actions) {
+      paste = actions.getPaste();
       JMenuItem item;
 
       item = new JMenuItem(actions.getUndo());
@@ -140,7 +143,7 @@ public class TextComponentUtils {
       item.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK));
       add(item);
 
-      item = new JMenuItem(actions.getPaste());
+      item = new JMenuItem(paste);
       item.setText("Paste");
       item.setMnemonic('p');
       item.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, InputEvent.CTRL_DOWN_MASK));
@@ -159,6 +162,23 @@ public class TextComponentUtils {
       item.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_A, InputEvent.CTRL_DOWN_MASK));
       add(item);
     }
+
+    @Override
+    protected void firePopupMenuWillBecomeVisible() {
+      updatePaste(getToolkit().getSystemClipboard());
+      super.firePopupMenuWillBecomeVisible();
+    }
+
+    void updatePaste(Clipboard clipboard) {
+      boolean available;
+      try {
+        available = clipboard.isDataFlavorAvailable(DataFlavor.stringFlavor);
+      } catch (IllegalStateException busy) {
+        // Another application may hold the Windows clipboard. Retry on the next opening.
+        available = false;
+      }
+      paste.setEnabled(available);
+    }
   }
 
   /** Adds default editor actions to Swing text fields. */
@@ -173,15 +193,10 @@ public class TextComponentUtils {
     textComponent.addCaretListener(
         e -> {
           final boolean haveSelection = e.getDot() != e.getMark();
-          final boolean haveClipboardData =
-              Toolkit.getDefaultToolkit()
-                  .getSystemClipboard()
-                  .isDataFlavorAvailable(DataFlavor.stringFlavor);
           actions.getUndo().setEnabled(undoManager.canUndo());
           actions.getRedo().setEnabled(undoManager.canRedo());
           actions.getCut().setEnabled(haveSelection);
           actions.getCopy().setEnabled(haveSelection);
-          actions.getPaste().setEnabled(haveClipboardData);
           actions.getDelete().setEnabled(haveSelection);
           actions.getSelectAll().setEnabled(textComponent.getText().length() > 0);
         });

@@ -27,10 +27,11 @@ import com.google.security.zynamics.bindiff.project.rawflowgraph.RawFlowGraph;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawJump;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Pair;
-import com.google.security.zynamics.zylib.types.graphs.IGraphEdge;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,21 +50,20 @@ public class RawCombinedFlowGraphBuilder {
     final List<RawCombinedBasicBlock> combinedBasicblocks = new ArrayList<>();
     final List<RawCombinedJump<RawCombinedBasicBlock>> combinedJumps = new ArrayList<>();
 
-    final Map<Pair<IAddress, IAddress>, RawCombinedBasicBlock> helperMap;
-    helperMap = new HashMap<>();
+    // Keep the sides separate: equal addresses need not be matched. A table column
+    // lookup per secondary block or jump would repeatedly scan the primary index.
+    final Map<IAddress, RawCombinedBasicBlock> primary = new HashMap<>();
+    final Map<IAddress, RawCombinedBasicBlock> secondary = new HashMap<>();
 
     // Add primary matched, secondary matched and primary unmatched combined basic blocks
     for (final RawBasicBlock primaryBasicBlock : primaryFlowGraph) {
       final IAddress priBasicBlockAddr = primaryBasicBlock.getAddress();
-      final IAddress secBasicBlockAddr =
-          functionMatch.getSecondaryBasicblockAddr(priBasicBlockAddr);
-      RawBasicBlock secondaryBasicBlock = null;
-      if (secBasicBlockAddr != null) {
-        secondaryBasicBlock = secondaryFlowGraph.getBasicBlock(secBasicBlockAddr);
-      }
-
       final BasicBlockMatchData basicBlockMatch =
           functionMatch.getBasicBlockMatch(priBasicBlockAddr, ESide.PRIMARY);
+      final RawBasicBlock secondaryBasicBlock =
+          basicBlockMatch == null
+              ? null
+              : secondaryFlowGraph.getBasicBlock(basicBlockMatch.getIAddress(ESide.SECONDARY));
 
       final RawCombinedBasicBlock combinedBasicBlock =
           new RawCombinedBasicBlock(
@@ -72,7 +72,10 @@ public class RawCombinedFlowGraphBuilder {
               basicBlockMatch,
               priFunctionAddr,
               secFunctionAddr);
-      helperMap.put(new Pair<>(priBasicBlockAddr, secBasicBlockAddr), combinedBasicBlock);
+      primary.put(priBasicBlockAddr, combinedBasicBlock);
+      if (secondaryBasicBlock != null) {
+        secondary.put(secondaryBasicBlock.getAddress(), combinedBasicBlock);
+      }
 
       combinedBasicblocks.add(combinedBasicBlock);
     }
@@ -80,70 +83,53 @@ public class RawCombinedFlowGraphBuilder {
     // Add secondary unmatched combined basic blocks
     for (final RawBasicBlock secondaryBasicBlock : secondaryFlowGraph) {
       final IAddress secBasicBlockAddr = secondaryBasicBlock.getAddress();
-      final IAddress priBasicBlockAddr = functionMatch.getPrimaryBasicblockAddr(secBasicBlockAddr);
-      if (priBasicBlockAddr == null) {
+      if (!secondary.containsKey(secBasicBlockAddr)) {
         final RawCombinedBasicBlock combinedBasicBlock =
             new RawCombinedBasicBlock(
                 null, secondaryBasicBlock, null, priFunctionAddr, secFunctionAddr);
-        helperMap.put(new Pair<>(null, secBasicBlockAddr), combinedBasicBlock);
+        secondary.put(secBasicBlockAddr, combinedBasicBlock);
 
         combinedBasicblocks.add(combinedBasicBlock);
       }
     }
 
-    // Add primary matched, secondary matched and primary unmatched combined jumps
+    // An endpoint pair can have several jumps. Consume each partner at most once,
+    // keeping the source order and retaining any unmatched jumps on either side.
+    var available = new HashMap<Pair<IAddress, IAddress>, ArrayDeque<RawJump>>();
+    for (var jump : secondaryFlowGraph.getEdges()) {
+      var endpoints = Pair.make(jump.getSource().getAddress(), jump.getTarget().getAddress());
+      available.computeIfAbsent(endpoints, key -> new ArrayDeque<>()).add(jump);
+    }
+    Set<RawJump> matched = Collections.newSetFromMap(new IdentityHashMap<>());
     for (final RawJump primaryJump : primaryFlowGraph.getEdges()) {
       final IAddress priSrcAddr = primaryJump.getSource().getAddress();
       final IAddress priTarAddr = primaryJump.getTarget().getAddress();
 
-      final IAddress secSrcAddr = functionMatch.getSecondaryBasicblockAddr(priSrcAddr);
-      final IAddress secTarAddr = functionMatch.getSecondaryBasicblockAddr(priTarAddr);
+      var source = primary.get(priSrcAddr);
+      var target = primary.get(priTarAddr);
+      var secSrcAddr = source.getAddress(ESide.SECONDARY);
+      var secTarAddr = target.getAddress(ESide.SECONDARY);
 
-      final Pair<IAddress, IAddress> srcHelperKey = new Pair<>(priSrcAddr, secSrcAddr);
-      final Pair<IAddress, IAddress> tarHelperKey = new Pair<>(priTarAddr, secTarAddr);
+      var partners = available.get(Pair.make(secSrcAddr, secTarAddr));
+      final RawJump secondaryJump = partners == null ? null : partners.poll();
+      if (secondaryJump != null) {
+        matched.add(secondaryJump);
+      }
 
-      final RawJump secondaryJump = secondaryFlowGraph.getJump(secSrcAddr, secTarAddr);
-
-      final RawCombinedBasicBlock srcCombinedBasicBlock = helperMap.get(srcHelperKey);
-      final RawCombinedBasicBlock tarCombinedBasicBlock = helperMap.get(tarHelperKey);
-
-      final RawCombinedJump<RawCombinedBasicBlock> combinedJump;
-      combinedJump =
-          new RawCombinedJump<>(
-              srcCombinedBasicBlock, tarCombinedBasicBlock, primaryJump, secondaryJump);
-
-      combinedJumps.add(combinedJump);
+      combinedJumps.add(new RawCombinedJump<>(source, target, primaryJump, secondaryJump));
     }
 
     // Secondary unmatched combined jumps
-    final Set<IGraphEdge<RawBasicBlock>> primaryJumps = new HashSet<>(primaryFlowGraph.getEdges());
-
     for (final RawJump secondaryJump : secondaryFlowGraph.getEdges()) {
+      if (matched.contains(secondaryJump)) {
+        continue;
+      }
       final IAddress secSrcAddr = secondaryJump.getSource().getAddress();
       final IAddress secTarAddr = secondaryJump.getTarget().getAddress();
 
-      final IAddress priSrcAddr = functionMatch.getPrimaryBasicblockAddr(secSrcAddr);
-      final IAddress priTarAddr = functionMatch.getPrimaryBasicblockAddr(secTarAddr);
-
-      final Pair<IAddress, IAddress> srcHelperKey = new Pair<>(priSrcAddr, secSrcAddr);
-      final Pair<IAddress, IAddress> tarHelperKey = new Pair<>(priTarAddr, secTarAddr);
-
-      boolean add = false;
-      final IGraphEdge<RawBasicBlock> primaryJump =
-          primaryFlowGraph.getJump(priSrcAddr, priTarAddr);
-      if (!primaryJumps.contains(primaryJump)) {
-        add = true;
-      }
-
-      if (add) {
-        final RawCombinedBasicBlock srcCombinedBasicblock = helperMap.get(srcHelperKey);
-        final RawCombinedBasicBlock tarCombinedBasicblock = helperMap.get(tarHelperKey);
-
-        final RawCombinedJump<RawCombinedBasicBlock> combinedJump =
-            new RawCombinedJump<>(
-                srcCombinedBasicblock, tarCombinedBasicblock, null, secondaryJump);
-        combinedJumps.add(combinedJump);
-      }
+      combinedJumps.add(
+          new RawCombinedJump<>(
+              secondary.get(secSrcAddr), secondary.get(secTarAddr), null, secondaryJump));
     }
 
     // Create combined flow graph

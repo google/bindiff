@@ -18,7 +18,6 @@ import static com.google.common.base.Preconditions.checkArgument;
 
 import com.google.common.flogger.FluentLogger;
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.graph.builders.ViewCodeNodeBuilder;
 import com.google.security.zynamics.bindiff.project.diff.CountsChangedListener;
 import com.google.security.zynamics.zylib.date.DateHelpers;
 import com.google.security.zynamics.zylib.general.ListenerProvider;
@@ -29,6 +28,8 @@ import java.util.GregorianCalendar;
 import java.util.Locale;
 
 public class DiffMetadata {
+  public static final int MAX_MNEMONIC_SIZE = 12;
+
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
   private final String version;
@@ -193,7 +194,7 @@ public class DiffMetadata {
   public int getMaxMnemonicLen() {
     int maxMnemSize = Math.max(primaryMaxMnemonicLen, secondaryMaxMnemonicLen);
     if (maxMnemSize == 0) {
-      maxMnemSize = ViewCodeNodeBuilder.MAX_MNEMONIC_SIZE;
+      maxMnemSize = MAX_MNEMONIC_SIZE;
     }
     return maxMnemSize;
   }

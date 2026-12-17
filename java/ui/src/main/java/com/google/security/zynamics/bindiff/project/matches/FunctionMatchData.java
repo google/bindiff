@@ -18,12 +18,12 @@ import com.google.security.zynamics.bindiff.enums.EMatchState;
 import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.graph.edges.CombinedViewEdge;
 import com.google.security.zynamics.bindiff.graph.nodes.CombinedViewNode;
-import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedBasicBlock;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedJump;
 import com.google.security.zynamics.bindiff.types.Matches;
 import com.google.security.zynamics.zylib.disassembly.CAddress;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -79,7 +79,7 @@ public class FunctionMatchData implements IAddressPair {
   }
 
   public void addBasicblockMatch(
-      final Diff diff,
+      final MatchData matches,
       final BasicBlockMatchData newBasicblockMatch,
       final RawCombinedBasicBlock matchedCombinedNode) {
     basicblockMatches.put(newBasicblockMatch);
@@ -100,8 +100,6 @@ public class FunctionMatchData implements IAddressPair {
     matchedInstructions += instructionMatches;
     matchedJumps += newMatchedJumpsCounter;
     matchedBasicBlocks++;
-
-    final MatchData matches = diff.getMatches();
 
     matches.setSizeOfMatchedBasicBlocks(matches.getSizeOfMatchedBasicBlocks() + 1);
     matches.setSizeOfMatchedJumps(matches.getSizeOfMatchedJumps() + newMatchedJumpsCounter);
@@ -212,8 +210,43 @@ public class FunctionMatchData implements IAddressPair {
     basicblockMatches = new Matches<>(matches);
   }
 
+  public FunctionMatchData withBasicBlockMatches(final List<BasicBlockMatchData> blocks) {
+    final int instructions =
+        blocks.stream().mapToInt(BasicBlockMatchData::getSizeOfMatchedInstructions).sum();
+    final FunctionMatchData result =
+        new FunctionMatchData(
+            id,
+            getAddress(ESide.PRIMARY),
+            getAddress(ESide.SECONDARY),
+            similarity,
+            confidence,
+            flags,
+            algoId,
+            blocks.size(),
+            0,
+            instructions);
+    result.loadBasicBlockMatches(blocks);
+    return result;
+  }
+
+  /** Replaces this owner's local matches after the caller has committed the saved data. */
+  public void replaceBasicBlockMatches(final FunctionMatchData saved) {
+    if (saved == null
+        || !saved.isLoaded()
+        || getAddress(ESide.PRIMARY) != saved.getAddress(ESide.PRIMARY)
+        || getAddress(ESide.SECONDARY) != saved.getAddress(ESide.SECONDARY)) {
+      throw new IllegalArgumentException("Incompatible function match");
+    }
+    final Matches<BasicBlockMatchData> replacement =
+        new Matches<>(new ArrayList<>(saved.getBasicBlockMatches()));
+    basicblockMatches = replacement;
+    matchedBasicBlocks = saved.matchedBasicBlocks;
+    matchedJumps = saved.matchedJumps;
+    matchedInstructions = saved.matchedInstructions;
+  }
+
   public void removeBasicblockMatch(
-      final Diff diff, final RawCombinedBasicBlock oldMatchedBasicblock) {
+      final MatchData matches, final RawCombinedBasicBlock oldMatchedBasicblock) {
     final IAddress priAddress = oldMatchedBasicblock.getAddress(ESide.PRIMARY);
     final IAddress secAddress = oldMatchedBasicblock.getAddress(ESide.SECONDARY);
 
@@ -239,8 +272,6 @@ public class FunctionMatchData implements IAddressPair {
       matchedInstructions -= removedMatchedInstructions;
       matchedJumps -= matchedJumpsToRemoveCounter;
       matchedBasicBlocks--;
-
-      final MatchData matches = diff.getMatches();
 
       matches.setSizeOfMatchedBasicBlocks(matches.getSizeOfMatchedBasicBlocks() - 1);
       matches.setSizeOfMatchedJumps(matches.getSizeOfMatchedJumps() - matchedJumpsToRemoveCounter);

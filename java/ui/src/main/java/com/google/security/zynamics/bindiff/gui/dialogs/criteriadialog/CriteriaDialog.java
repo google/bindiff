@@ -18,18 +18,22 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.gui.dialogs.BaseDialog;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.CriterionCreator;
+import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.CriterionExecutor;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.expressionmodel.CriterionTree;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.expressiontree.ExpressionTreeActionProvider;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.expressiontree.JCriterionTree;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.expressiontree.nodes.CriterionTreeNode;
+import com.google.security.zynamics.zylib.gui.CMessageBox;
 import com.google.security.zynamics.zylib.gui.CPanelTwoButtons;
 import com.google.security.zynamics.zylib.gui.GuiHelper;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
 import java.awt.BorderLayout;
 import java.awt.GridLayout;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -44,7 +48,7 @@ import javax.swing.tree.TreeNode;
 public final class CriteriaDialog extends BaseDialog {
   private final CriterionTree ctree;
 
-  private boolean selectNodes;
+  private Predicate<IViewNode<?>> selection;
 
   private final DialogUpdater updater;
 
@@ -114,7 +118,7 @@ public final class CriteriaDialog extends BaseDialog {
 
     mainPanel.add(dividerBorderPanel, BorderLayout.CENTER);
     mainPanel.add(okCancelPanel, BorderLayout.SOUTH);
-    okCancelPanel.getFirstButton().setEnabled(jtree.getSelectionPath() != null);
+    okCancelPanel.getFirstButton().setEnabled(false);
 
     dividerBorderPanel.add(dividerPanel, BorderLayout.CENTER);
 
@@ -155,20 +159,26 @@ public final class CriteriaDialog extends BaseDialog {
     updater.delete();
   }
 
-  public boolean doSelectNodes() {
-    return selectNodes;
-  }
-
-  public CriterionTree getCriterionTree() {
-    return ctree;
+  /** Returns null for Cancel, Escape and close, even after a previous execution. */
+  public Predicate<IViewNode<?>> requestSelection() {
+    selection = null;
+    updater.refreshSelection();
+    setVisible(true);
+    return selection;
   }
 
   private class InternalOkCancelButtonListener implements ActionListener {
     @Override
     public void actionPerformed(final ActionEvent e) {
-      selectNodes = e.getActionCommand().equals("Execute");
-
-      dispose();
+      if ("Execute".equals(e.getActionCommand())) {
+        try {
+          selection = CriterionExecutor.compile(ctree);
+        } catch (IllegalArgumentException invalid) {
+          CMessageBox.showError(CriteriaDialog.this, invalid.getMessage());
+          return;
+        }
+      }
+      setVisible(false);
     }
   }
 }

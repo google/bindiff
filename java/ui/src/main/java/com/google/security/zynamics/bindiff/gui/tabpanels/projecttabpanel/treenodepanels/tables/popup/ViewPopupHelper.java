@@ -17,7 +17,7 @@ package com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treen
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treenodepanels.tables.AbstractTable;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Pair;
@@ -47,7 +47,7 @@ public class ViewPopupHelper {
 
         final Pair<IAddress, IAddress> viewAddrPair =
             AbstractTable.getViewAddressPair(table, selectedRowIndex);
-        final ViewTabPanel panel =
+        final GraphViewTab panel =
             tabPanelManager.getTabPanel(viewAddrPair.first(), viewAddrPair.second(), diff);
 
         if (isOpen && panel == null) {
@@ -64,7 +64,7 @@ public class ViewPopupHelper {
 
     final Pair<IAddress, IAddress> viewAddrPair =
         AbstractTable.getViewAddressPair(table, hitRowIndex);
-    final ViewTabPanel panel =
+    final GraphViewTab panel =
         tabPanelManager.getTabPanel(viewAddrPair.first(), viewAddrPair.second(), diff);
 
     return isOpen == (panel == null);

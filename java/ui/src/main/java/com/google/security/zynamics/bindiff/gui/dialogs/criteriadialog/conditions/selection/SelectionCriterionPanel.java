@@ -23,7 +23,7 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
 
 public class SelectionCriterionPanel extends JPanel {
-  private final JComboBox<String> selectionBox = new JComboBox<>();
+  private final JComboBox<SelectionState> selectionBox = new JComboBox<>(SelectionState.values());
 
   private final InternalComboboxListener comboboxListener = new InternalComboboxListener();
 
@@ -45,9 +45,6 @@ public class SelectionCriterionPanel extends JPanel {
 
     final JPanel comboPanel = new JPanel(new BorderLayout());
     comboPanel.setBorder(new EmptyBorder(5, 5, 5, 5));
-
-    selectionBox.addItem(SelectionState.SELECTED.toString());
-    selectionBox.addItem(SelectionState.UNSELECTED.toString());
 
     comboPanel.add(selectionBox, BorderLayout.CENTER);
 

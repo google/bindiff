@@ -26,6 +26,17 @@ apply plugin: 'com.google.protobuf'
 apply plugin: 'application'
 apply plugin: 'com.gradleup.shadow'
 
+// The vendor JAR stays local. The evaluation runtime must never enter a distribution.
+def swingJar = providers.environmentVariable('YFILES_SWING_JAR')
+def releaseRules = providers.environmentVariable('YFILES_SWING_RELEASE_CONFIG')
+def swingResources = providers.environmentVariable('YFILES_SWING_RESOURCES')
+def sdk = files(swingJar.orElse('').map { path ->
+    if (!path || !file(path).isFile()) {
+        throw new GradleException('Set YFILES_SWING_JAR to the local yFiles for Java Swing Complete JAR.')
+    }
+    file(path)
+})
+
 protobuf {
     // Configure the protoc executable
     protoc {
@@ -40,15 +51,16 @@ protobuf {
     }
     generateProtoTasks {
         all()*.plugins {
-          grpc {}
+            grpc {}
         }
     }
 }
 
 dependencies {
     compileOnly 'org.apache.tomcat:annotations-api:6.0.53'
-    implementation ':y:'
-    implementation ':ysvg:'
+    compileOnly sdk
+    testImplementation sdk
+    testImplementation 'junit:junit:4.13.2'
     implementation 'com.google.code.findbugs:jsr305:3.0.2'
     implementation 'com.google.errorprone:error_prone_annotations:2.50.0'
     implementation 'com.google.flogger:flogger-system-backend:0.9'
@@ -61,10 +73,6 @@ dependencies {
     implementation 'io.grpc:grpc-protobuf:1.83.1'
     implementation 'io.grpc:grpc-stub:1.83.1'
     implementation 'javax.xml.bind:jaxb-api:2.3.1'
-    implementation 'org.apache.xmlgraphics:batik-anim:1.19'
-    implementation 'org.apache.xmlgraphics:batik-bridge:1.19'
-    implementation 'org.apache.xmlgraphics:batik-gvt:1.19'
-    implementation 'org.apache.xmlgraphics:batik-svggen:1.19'
     implementation 'org.slf4j:slf4j-nop:2.0.18'
     implementation 'org.jfree:jcommon:1.0.24'
     implementation 'org.jfree:jfreechart:1.5.6'
@@ -75,6 +83,32 @@ dependencies {
 
 application {
     mainClass = 'com.google.security.zynamics.bindiff.BinDiff'
+}
+
+// The tracked symlink can be a text file on Windows. Use the canonical JSON.
+sourceSets.main.resources.exclude 'com/google/security/zynamics/bindiff/config/bindiff.json'
+tasks.named('processResources') {
+    from('../../bindiff.json') { into 'com/google/security/zynamics/bindiff/config' }
+}
+
+tasks.named('compileTestJava', JavaCompile) {
+    options.compilerArgs.addAll(['-Xlint:all', '-Werror'])
+}
+
+def swingRuntime = files(swingResources.map { path ->
+    if (!file(path).isDirectory()) {
+        throw new GradleException('YFILES_SWING_RESOURCES must point to a local classpath directory.')
+    }
+    file(path)
+}.orElse([]))
+
+tasks.named('run', JavaExec) {
+    classpath += sdk + swingRuntime
+}
+
+tasks.named('test', Test) {
+    classpath += swingRuntime
+    testLogging { events 'passed', 'skipped', 'failed' }
 }
 
 shadowJar {
@@ -109,9 +143,17 @@ tasks.register('obfuscatedJar', ProGuardTask) {
     // Java 11 modules
     libraryjars "${System.getProperty('java.home')}/jmods"
 
-    // Only obfuscate yFiles, as required per their license
-    keep 'class !y.**,!yext.**,!y.x.**,**'
-    keepclassmembers 'class !y.**,!yext.**,!y.x.**,** { *; }'
+    // Only the release server supplies the licensed SDK input and its deployment rules.
+    // Never package the local compilation JAR or the evaluation resource directory.
+    if (releaseRules.isPresent()) {
+        configuration file(releaseRules.get())
+    } else {
+        doFirst {
+            throw new GradleException('Set YFILES_SWING_RELEASE_CONFIG to the approved production ProGuard configuration.')
+        }
+    }
+    keep 'class !com.yworks.yfiles.**,**'
+    keepclassmembers 'class !com.yworks.yfiles.**,** { *; }'
     keepattributes '*Annotation*,Signature,InnerClasses,EnclosingMethod,Module*'
     renamesourcefileattribute 'SourceFile'
     useuniqueclassmembernames
@@ -151,11 +193,6 @@ tasks.register('obfuscatedJar', ProGuardTask) {
     dontwarn 'org.mozilla.javascript.**'
 
     // Unused methods/classes
-    dontwarn 'org.apache.batik.bridge.**'
-    dontwarn 'org.apache.batik.script.**'
     dontwarn 'org.apache.commons.logging.**'
     dontwarn 'org.apache.xml.dtm.**'
-
-    // SAXSVGDocumentFactory has moved to batik-anim
-    dontwarn 'yext.svg.view.**'
 }

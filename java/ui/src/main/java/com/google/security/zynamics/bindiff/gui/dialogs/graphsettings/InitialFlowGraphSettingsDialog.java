@@ -96,6 +96,7 @@ public class InitialFlowGraphSettingsDialog extends BaseDialog {
         proximityBrowsingPanel.getProximityBrowsingChildDepth());
     settings.setProximityBrowsingParentDepth(
         proximityBrowsingPanel.getProximityBrowsingParentDepth());
+    settings.setVisibilityWarningThreshold(proximityBrowsingPanel.getVisibilityWarningThreshold());
 
     settings.setDrawBends(edgesPanel.getDrawBends());
 

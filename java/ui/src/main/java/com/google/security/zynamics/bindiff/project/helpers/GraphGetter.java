@@ -16,10 +16,7 @@ package com.google.security.zynamics.bindiff.project.helpers;
 
 import com.google.security.zynamics.bindiff.enums.EMatchState;
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
-import com.google.security.zynamics.bindiff.graph.SingleGraph;
 import com.google.security.zynamics.bindiff.graph.edges.SingleViewEdge;
-import com.google.security.zynamics.bindiff.graph.nodes.SingleDiffNode;
 import com.google.security.zynamics.bindiff.graph.nodes.SingleViewNode;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.bindiff.project.matches.BasicBlockMatchData;
@@ -126,13 +123,6 @@ public final class GraphGetter {
     }
 
     return changedFunctions;
-  }
-
-  public static SingleDiffNode getDiffNode(
-      final GraphsContainer graphs, final RawBasicBlock basicblock) {
-    return basicblock.getSide() == ESide.PRIMARY
-        ? graphs.getPrimaryGraph().getNode(basicblock)
-        : graphs.getSecondaryGraph().getNode(basicblock);
   }
 
   public static RawFunction getFunction(final Diff diff, final RawBasicBlock basicblock) {
@@ -430,10 +420,6 @@ public final class GraphGetter {
     return minAddr;
   }
 
-  public static SingleGraph getOtherGraph(final SingleGraph graph) {
-    return graph.getSide() == ESide.PRIMARY ? graph.getSecondaryGraph() : graph.getPrimaryGraph();
-  }
-
   public static List<RawCall> getOutgoingCalls(final Diff diff, final RawBasicBlock basicblock) {
     final List<RawCall> basicblockCalls = new ArrayList<>();
 
@@ -464,46 +450,8 @@ public final class GraphGetter {
     return rawJumps;
   }
 
-  public static SingleDiffNode getPrimaryDiffNode(
-      final SingleGraph graph, final RawBasicBlock secondaryBasicblock) {
-    final SingleDiffNode diffNode = graph.getSecondaryGraph().getNode(secondaryBasicblock);
-
-    return diffNode.getOtherSideDiffNode();
-  }
-
-  public static RawBasicBlock getPrimaryRawBasicblock(
-      final GraphsContainer graphs, final RawBasicBlock secondaryBasicblock) {
-    final SingleDiffNode diffNode = getDiffNode(graphs, secondaryBasicblock);
-    final SingleDiffNode otherDiffNode = diffNode.getOtherSideDiffNode();
-
-    if (otherDiffNode != null) {
-      return (RawBasicBlock) otherDiffNode.getRawNode();
-    }
-
-    return null;
-  }
-
   public static RawFunction getRawFunction(final Diff diff, final RawFlowGraph flowgraph) {
     return diff.getCallGraph(flowgraph.getSide()).getFunction(flowgraph.getAddress());
-  }
-
-  public static SingleDiffNode getSecondaryDiffNode(
-      final SingleGraph graph, final RawBasicBlock primaryBasicblock) {
-    final SingleDiffNode diffNode = graph.getPrimaryGraph().getNode(primaryBasicblock);
-
-    return diffNode.getOtherSideDiffNode();
-  }
-
-  public static RawBasicBlock getSecondaryRawBasicblock(
-      final GraphsContainer graphs, final RawBasicBlock primaryBasicblock) {
-    final SingleDiffNode diffNode = getDiffNode(graphs, primaryBasicblock);
-    final SingleDiffNode otherDiffNode = diffNode.getOtherSideDiffNode();
-
-    if (otherDiffNode != null) {
-      return (RawBasicBlock) otherDiffNode.getRawNode();
-    }
-
-    return null;
   }
 
   public static Set<Pair<RawFunction, RawFunction>> getStructuralChangedFunctionPairs(

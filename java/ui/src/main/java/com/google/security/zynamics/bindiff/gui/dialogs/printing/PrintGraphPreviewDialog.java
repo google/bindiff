@@ -15,176 +15,222 @@
 package com.google.security.zynamics.bindiff.gui.dialogs.printing;
 
 import com.google.security.zynamics.bindiff.gui.dialogs.BaseDialog;
-import com.google.security.zynamics.zylib.gui.GuiHelper;
+import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.GraphImage;
 import java.awt.BorderLayout;
-import java.awt.Component;
-import java.awt.GridLayout;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.print.PageFormat;
+import java.awt.print.Pageable;
+import java.awt.print.Printable;
+import java.awt.print.PrinterAbortException;
+import java.awt.print.PrinterException;
 import java.awt.print.PrinterJob;
+import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.border.EmptyBorder;
-import y.view.Graph2DPrinter;
-import y.view.Graph2DView;
-import y.view.PrintPreviewPanel;
+import javax.swing.SwingWorker;
 
 public class PrintGraphPreviewDialog extends BaseDialog {
-  private final ActionListener buttonListener = new InternalButtonListener();
+  private final GraphImage graph;
+  private final GraphImage viewport;
+  private final PrinterJob job = PrinterJob.getPrinterJob();
+  private PageFormat format = job.defaultPage();
+  private GraphPrintOptions options = GraphPrintOptions.DEFAULT;
+  private int page;
+  private double zoom = 0.75;
+  private final JButton previous = new JButton("Previous");
+  private final JButton next = new JButton("Next");
+  private final JLabel pageLabel = new JLabel();
+  private final Preview preview = new Preview();
 
-  private final PrinterJob printJob;
-  private final Graph2DPrinter printer;
-  private final Graph2DView view;
-
-  private final JButton cancelButton;
-
-  private CGraph2DPrintPreviewPanel hiddenPrinterPreviewPanel;
-
-  private JButton pageSetupButton;
-  private JButton printButton;
-  private JButton zoomInButton;
-  private JButton zoomOutButton;
-  private final JButton optionsButton;
-
-  private JComboBox<String> zoomComboBox;
-
-  private JScrollPane previewPane;
-
-  public PrintGraphPreviewDialog(final JFrame parent, final Graph2DView view) {
+  public PrintGraphPreviewDialog(JFrame parent, GraphImage graph, GraphImage viewport) {
     super(parent, "Print View");
-
-    this.view = view;
-    printJob = PrinterJob.getPrinterJob();
-    printer = new Graph2DPrinter(view);
-
-    cancelButton = new JButton();
-    cancelButton.addActionListener(buttonListener);
-    optionsButton = new JButton();
-    optionsButton.addActionListener(buttonListener);
-
-    extractComponents();
-
-    printButton.addActionListener(buttonListener);
-
-    init();
-
-    pack();
-
-    GuiHelper.centerChildToParent(parent, this, true);
-
+    setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+    this.graph = java.util.Objects.requireNonNull(graph);
+    this.viewport = java.util.Objects.requireNonNull(viewport);
+    JButton setup = new JButton("Page Setup");
+    JButton settings = new JButton("Options");
+    JButton print = new JButton("Print");
+    JButton cancel = new JButton("Cancel");
+    JComboBox<String> zoomBox =
+        new JComboBox<>(new String[] {"50%", "75%", "100%", "150%", "200%"});
+    zoomBox.setSelectedItem("75%");
+    zoomBox.addActionListener(
+        e -> {
+          String value = (String) zoomBox.getSelectedItem();
+          zoom = Integer.parseInt(value.substring(0, value.length() - 1)) / 100.0;
+          refresh();
+        });
+    previous.addActionListener(
+        e -> {
+          page--;
+          refresh();
+        });
+    next.addActionListener(
+        e -> {
+          page++;
+          refresh();
+        });
+    setup.addActionListener(
+        e -> {
+          format = job.pageDialog(format);
+          refresh();
+        });
+    settings.addActionListener(
+        e -> {
+          PrintGraphOptionsDialog dialog = new PrintGraphOptionsDialog(this, options);
+          dialog.setVisible(true);
+          if (dialog.result() != null) {
+            options = dialog.result();
+            page = 0;
+            refresh();
+          }
+        });
+    print.addActionListener(e -> print());
+    cancel.addActionListener(e -> dispose());
+    JPanel controls = new JPanel();
+    controls.add(previous);
+    controls.add(pageLabel);
+    controls.add(next);
+    controls.add(zoomBox);
+    controls.add(settings);
+    JPanel actions = new JPanel();
+    actions.add(setup);
+    actions.add(print);
+    actions.add(cancel);
+    JPanel panel = new JPanel(new BorderLayout(6, 6));
+    panel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+    panel.add(controls, BorderLayout.NORTH);
+    panel.add(new JScrollPane(preview), BorderLayout.CENTER);
+    panel.add(actions, BorderLayout.SOUTH);
+    add(panel);
+    refresh();
+    setSize(720, 600);
+    setLocationRelativeTo(parent);
     setVisible(true);
   }
 
-  private void extractComponents() {
-    hiddenPrinterPreviewPanel =
-        new CGraph2DPrintPreviewPanel(printJob, printer, printJob.defaultPage());
+  private void refresh() {
+    page = Math.max(0, Math.min(page, options.pageCount() - 1));
+    previous.setEnabled(page > 0);
+    next.setEnabled(page < options.pageCount() - 1);
+    pageLabel.setText((page + 1) + " / " + options.pageCount());
+    preview.revalidate();
+    preview.repaint();
   }
 
-  private void init() {
-    pageSetupButton.setText("Page Setup");
-    printButton.setText("Print");
-    zoomOutButton.setText("Zoom In");
-    zoomInButton.setText("Zoom Out");
-    optionsButton.setText("Options");
-    cancelButton.setText("Cancel");
+  private void print() {
+    GraphPrintable printable = new GraphPrintable(graph, viewport, options);
+    PageFormat selectedFormat = (PageFormat) format.clone();
+    int count = options.pageCount();
+    job.setPageable(
+        new Pageable() {
+          private void check(int index) {
+            if (index < 0 || index >= count) {
+              throw new IndexOutOfBoundsException();
+            }
+          }
 
-    final JPanel panel = new JPanel(new BorderLayout());
+          @Override
+          public int getNumberOfPages() {
+            return count;
+          }
 
-    final JPanel topPanel = new JPanel(new BorderLayout());
-    final JPanel topButtonsPanel = new JPanel(new GridLayout(1, 4, 5, 5));
-    topButtonsPanel.setBorder(new EmptyBorder(5, 5, 5, 5));
-    topButtonsPanel.add(zoomComboBox);
-    topButtonsPanel.add(zoomOutButton);
-    topButtonsPanel.add(zoomInButton);
-    topButtonsPanel.add(optionsButton);
-    topPanel.add(topButtonsPanel, BorderLayout.NORTH);
+          @Override
+          public PageFormat getPageFormat(int index) {
+            check(index);
+            return (PageFormat) selectedFormat.clone();
+          }
 
-    final JPanel previewPanel = new JPanel(new BorderLayout());
-    previewPanel.setBorder(new EmptyBorder(0, 5, 0, 4));
-    previewPanel.add(previewPane, BorderLayout.CENTER);
+          @Override
+          public Printable getPrintable(int index) {
+            check(index);
+            return printable;
+          }
+        });
+    if (!job.printDialog()) {
+      return;
+    }
+    // Keep the live graph available while printer callbacks use the EDT.
+    JDialog progress = new JDialog(this, "Printing", true);
+    progress.setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+    JButton cancel = new JButton("Cancel");
+    cancel.addActionListener(
+        e -> {
+          cancel.setEnabled(false);
+          job.cancel();
+        });
+    JPanel panel = new JPanel();
+    panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+    panel.add(new JLabel("Printing graph..."));
+    panel.add(cancel);
+    progress.add(panel);
+    progress.pack();
+    progress.setLocationRelativeTo(this);
+    new SwingWorker<Void, Void>() {
+      @Override
+      protected Void doInBackground() throws PrinterException {
+        job.print();
+        return null;
+      }
 
-    final JPanel bottomPanel = new JPanel(new BorderLayout());
-    bottomPanel.setBorder(new EmptyBorder(10, 10, 10, 10));
-    final JPanel bottomLeftPanel = new JPanel(new BorderLayout());
-    bottomLeftPanel.add(pageSetupButton, BorderLayout.WEST);
-    final JPanel bottomRightPanel = new JPanel(new GridLayout(1, 2, 5, 5));
-    bottomRightPanel.add(printButton);
-    bottomRightPanel.add(cancelButton);
-    bottomPanel.add(bottomLeftPanel, BorderLayout.WEST);
-    bottomPanel.add(bottomRightPanel, BorderLayout.EAST);
-
-    panel.add(topPanel, BorderLayout.NORTH);
-    panel.add(previewPanel, BorderLayout.CENTER);
-    panel.add(bottomPanel, BorderLayout.SOUTH);
-
-    add(panel, BorderLayout.CENTER);
-  }
-
-  @Override
-  public void dispose() {
-    cancelButton.removeActionListener(buttonListener);
-    optionsButton.removeActionListener(buttonListener);
-
-    printButton.removeActionListener(buttonListener);
-
-    super.dispose();
-  }
-
-  private class CGraph2DPrintPreviewPanel extends PrintPreviewPanel {
-    @SuppressWarnings("unchecked") // Suppresses JComboBox cast.
-    public CGraph2DPrintPreviewPanel(
-        final PrinterJob printJob, final Graph2DPrinter printer, final PageFormat pageFormat) {
-      super(
-          printJob,
-          printer,
-          printer.getPosterColumns(),
-          printer.getPosterColumns() * printer.getPosterRows(),
-          pageFormat);
-
-      final JButton[] buttons = new JButton[4];
-
-      int buttonIndex = 0;
-
-      for (int i = 0; i < getComponentCount(); ++i) {
-        final Component c1 = getComponent(i);
-
-        for (int j = 0; j < ((JPanel) c1).getComponentCount(); ++j) {
-          final Component c2 = ((JPanel) c1).getComponent(j);
-
-          if (c2 instanceof JButton) {
-            buttons[buttonIndex++] = (JButton) c2;
-          } else if (c2 instanceof JComboBox) {
-            zoomComboBox = (JComboBox<String>) c2;
-          } else if (c2 instanceof JScrollPane) {
-            previewPane = (JScrollPane) c2;
+      @Override
+      protected void done() {
+        progress.dispose();
+        try {
+          get();
+          PrintGraphPreviewDialog.this.dispose();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException e) {
+          if (!(e.getCause() instanceof PrinterAbortException)) {
+            JOptionPane.showMessageDialog(
+                PrintGraphPreviewDialog.this,
+                e.getCause().getMessage(),
+                "Printing failed",
+                JOptionPane.ERROR_MESSAGE);
           }
         }
       }
-
-      pageSetupButton = buttons[0];
-      printButton = buttons[1];
-      zoomOutButton = buttons[2];
-      zoomInButton = buttons[3];
-    }
+    }.execute();
+    progress.setVisible(true);
   }
 
-  private class InternalButtonListener implements ActionListener {
-    @Override
-    public void actionPerformed(final ActionEvent event) {
-      if (event.getSource() == cancelButton || event.getSource() == printButton) {
-        dispose();
-      } else if (event.getSource() == optionsButton) {
-        final PrintGraphOptionsDialog dlg =
-            new PrintGraphOptionsDialog(PrintGraphPreviewDialog.this, printer);
+  private final class Preview extends JPanel {
+    Preview() {
+      setBackground(Color.DARK_GRAY);
+    }
 
-        if (dlg.isOkPressed()) {
-          hiddenPrinterPreviewPanel.setPages(
-              0, printer.getPosterColumns(), printer.getPosterColumns() * printer.getPosterRows());
-        }
+    @Override
+    public Dimension getPreferredSize() {
+      return new Dimension(
+          (int) Math.ceil(format.getWidth() * zoom) + 20,
+          (int) Math.ceil(format.getHeight() * zoom) + 20);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      super.paintComponent(graphics);
+      Graphics2D g = (Graphics2D) graphics.create();
+      try {
+        g.translate(10, 10);
+        g.scale(zoom, zoom);
+        g.setColor(Color.WHITE);
+        g.fill(new java.awt.geom.Rectangle2D.Double(0, 0, format.getWidth(), format.getHeight()));
+        new GraphPrintable(graph, viewport, options).print(g, format, page);
+      } catch (PrinterException e) {
+        g.setColor(Color.RED);
+        g.drawString(e.getMessage(), 10, 20);
+      } finally {
+        g.dispose();
       }
     }
   }

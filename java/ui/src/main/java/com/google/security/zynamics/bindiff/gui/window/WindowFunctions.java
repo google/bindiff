@@ -43,7 +43,13 @@ public class WindowFunctions {
     checkNotNull(window);
     checkNotNull(workspace);
 
-    tabPanelManager = new TabPanelManager(window, workspace);
+    tabPanelManager =
+        new TabPanelManager(
+            workspace,
+            tab -> {
+              window.updateTitle(workspace, tab);
+              window.setJMenuBar(tab.getMenuBar());
+            });
 
     var workspaceTab = new WorkspaceTabPanel(window, workspace);
     tabPanelManager.addTab(workspaceTab);

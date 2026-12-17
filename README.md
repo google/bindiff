@@ -125,40 +125,21 @@ cmake -S . -B build/out -G Ninja -DCMAKE_BUILD_TYPE=Release \
 
 ### Java GUI and yFiles
 
-Building the Java based GUI requires the commercial third-party graph
-visualisation library [yFiles](https://www.yworks.com/products/yfiles) for graph
-display and layout. This library is immensely powerful, and not easily
-replaceable.
+The Java GUI uses yFiles for Java Swing Complete. Set `YFILES_SWING_JAR`
+to the absolute path of your authorized local Swing library. If your SDK
+needs a separate classpath directory for licensing, set
+`YFILES_SWING_RESOURCES` to that directory. Keep both outside the checkout.
 
-To build, BinDiff uses Gradle 6.x and Java 11 LTS. Refer to its
-[installation guide](https://docs.gradle.org/6.8.3/userguide/installation.html)
-for instructions on how to install.
+From the repository root, with Gradle 8.14.3 and a desktop JDK (tested on
+JDK 23 targeting Java 11):
 
-Assuming you are a yFiles license holder, set the `YFILES_DIR` environment
-variable to a directory containing the yFiles `y.jar` and `ysvg.jar`.
-
-Note: BinDiff still uses the older 2.x branch of yFiles.
-
-Then invoke Gradle to download external dependencies and build:
-
-Windows:
-```
-set YFILES_DIR=<path\to\yfiles_2.17>
-cd java
-gradle shadowJar
+```sh
+gradle -p java clean build
+gradle -p java :ui:run
 ```
 
-Linux or macOS:
-
-```
-export YFILES_DIR=<path/to/yfiles_2.17>
-cd java
-gradle shadowJar
-```
-
-Afterwards the directory `ui/build/libs` in the `java` sub-directory should
-contain the self-contained `bindiff-ui-all.jar` artifact, which can be run
-using the standard `java -jar` command.
+The migration is in progress. See [Swing build and verification](java/SWING4.md)
+for the tested SDK version, local checks, release inputs and remaining UI gaps.
 
 ## Further reading / Similar tools
 

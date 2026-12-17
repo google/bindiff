@@ -14,11 +14,11 @@
 
 package com.google.security.zynamics.bindiff.database;
 
-import com.google.security.zynamics.bindiff.project.Workspace;
 import com.google.security.zynamics.zylib.disassembly.CAddress;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Pair;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.ECommentPlacement;
+import java.io.File;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -38,13 +38,39 @@ public class CommentsDatabase extends SqliteDatabase {
           + "placement SMALLINT NOT NULL, comment long VARCHAR NOT NULL, "
           + "PRIMARY KEY (pe_hash, functionAddr, instructionAddr, placement))";
 
-  public CommentsDatabase(final Workspace workspace, final boolean createTables)
+  public CommentsDatabase(final File workspaceFile, final boolean createTables)
       throws SQLException {
     // Read the data from the existing workspace database
-    super(workspace.getWorkspaceFile());
+    super(workspaceFile);
 
     if (createTables) {
       createTables();
+    }
+  }
+
+  @FunctionalInterface
+  public interface CommentWrites {
+    void run(CommentsDatabase database) throws SQLException;
+  }
+
+  /** Use one transaction for both sides, and never commit partial changes on close. */
+  public static void writeComments(File workspace, CommentWrites writes) throws SQLException {
+    if (workspace == null || !workspace.isFile()) {
+      throw new SQLException("The workspace file is unavailable.");
+    }
+    try (var database = new CommentsDatabase(workspace, false)) {
+      database.connection.setAutoCommit(false);
+      try {
+        writes.run(database);
+        database.connection.commit();
+      } catch (SQLException | RuntimeException | Error failure) {
+        try {
+          database.connection.rollback();
+        } catch (SQLException rollback) {
+          failure.addSuppressed(rollback);
+        }
+        throw failure;
+      }
     }
   }
 
@@ -244,8 +270,21 @@ public class CommentsDatabase extends SqliteDatabase {
       final ECommentPlacement placement,
       final String comment)
       throws SQLException {
+    writeInstructionComment(
+        imageHash, functionAddr, instructionAddr, placement, comment, !comment.isEmpty());
+  }
+
+  /** An empty override hides an imported comment; deleting the row restores the original. */
+  public void writeInstructionComment(
+      String imageHash,
+      IAddress functionAddr,
+      IAddress instructionAddr,
+      ECommentPlacement placement,
+      String comment,
+      boolean override)
+      throws SQLException {
     try {
-      if (!comment.isEmpty()) {
+      if (override) {
         try (PreparedStatement statement =
             connection.prepareStatement(
                 "INSERT OR REPLACE INTO bd_instructionComments "

@@ -19,10 +19,9 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import com.google.security.zynamics.bindiff.config.BinDiffConfig;
 import com.google.security.zynamics.bindiff.config.GeneralSettingsConfigItem;
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.detachedviewstabpanel.FunctionDiffViewTabPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.project.Workspace;
 import com.google.security.zynamics.bindiff.project.WorkspaceAdapter;
 import com.google.security.zynamics.bindiff.resources.Constants;
@@ -177,18 +176,12 @@ public class MainWindow extends JFrame {
         titlePath = workspace.getWorkspaceFilePath();
         updateEllipsis();
       }
-    } else if (tabPanel instanceof FunctionDiffViewTabPanel) {
-      final String title = tabPanel.getTitle();
-
-      setTitle(title);
-    } else if (tabPanel instanceof ViewTabPanel) {
-      final String title =
-          String.format(
-              "%s - %s",
-              tabPanel.getTitle(),
-              ((ViewTabPanel) tabPanel).getView().getGraphs().getDiff().getDiffName());
-
-      setTitle(title);
+    } else if (tabPanel instanceof GraphViewTab) {
+      var tab = (GraphViewTab) tabPanel;
+      setTitle(
+          tab.isFunctionDiffTab()
+              ? tab.getTitle()
+              : String.format("%s - %s", tab.getTitle(), tab.getDiff().getDiffName()));
     }
   }
 }

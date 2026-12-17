@@ -125,7 +125,7 @@ public class SortingComboboxPanel extends JPanel {
   }
 
   public void setSelectItem(final String item, final ESortOrder order) {
-    ascSorting.setSelected(order == ESortOrder.ASCENDING);
+    (order == ESortOrder.ASCENDING ? ascSorting : descSorting).setSelected(true);
     combobox.setSelectedItem(item);
   }
 }

@@ -14,8 +14,6 @@
 
 package com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.settings;
 
-import y.layout.CanonicMultiStageLayouter;
-
 public interface ILayoutSettings {
   boolean getAnimateLayout();
 
@@ -24,6 +22,4 @@ public interface ILayoutSettings {
   int getAnimateLayoutNodeThreshold();
 
   boolean getAutomaticLayouting();
-
-  CanonicMultiStageLayouter getCurrentLayouter();
 }

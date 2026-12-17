@@ -22,7 +22,7 @@ import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.projec
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treenodepanels.FunctionDiffViewsNodeContextPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treenodepanels.tables.AbstractTable;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treenodepanels.tables.FunctionDiffViewsTable;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.bindiff.utils.GuiUtils;
 import java.util.HashSet;
@@ -54,7 +54,7 @@ public class FunctionDiffNodePopupMenu extends JPopupMenu {
         controller.getMainWindow().getController().getTabPanelManager();
 
     final Set<Diff> diffsSet = new HashSet<>();
-    for (final ViewTabPanel panel : tabPanelManager.getViewTabPanels(true)) {
+    for (final GraphViewTab panel : tabPanelManager.getViewTabPanels(true)) {
       diffsSet.add(panel.getDiff());
     }
 

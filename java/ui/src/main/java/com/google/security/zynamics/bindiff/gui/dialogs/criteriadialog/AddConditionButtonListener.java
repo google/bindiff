@@ -42,6 +42,9 @@ public class AddConditionButtonListener extends AbstractAction {
   public void actionPerformed(final ActionEvent event) {
     final TreePath path = jtree.getSelectionPath();
 
+    if (path == null) {
+      return;
+    }
     final boolean isRoot = path.getPathCount() == 1;
     if (!isRoot
         && ((AbstractCriterionTreeNode) path.getLastPathComponent()).getCriterion().getType()

@@ -16,8 +16,8 @@ package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditio
 
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.ConditionCriterion;
 import com.google.security.zynamics.bindiff.utils.ResourceUtils;
-import com.google.security.zynamics.zylib.gui.zygraph.nodes.CViewNode;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.nodes.ZyGraphNode;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
+import java.util.function.Predicate;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JPanel;
@@ -44,8 +44,8 @@ public class RootCriterion extends ConditionCriterion {
   }
 
   @Override
-  public boolean matches(final ZyGraphNode<? extends CViewNode<?>> node) {
-    return true;
+  public Predicate<IViewNode<?>> predicate() {
+    return node -> true;
   }
 
   public void update() {

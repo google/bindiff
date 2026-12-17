@@ -14,31 +14,26 @@
 
 package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.nodecolor;
 
-import com.google.security.zynamics.bindiff.graph.AbstractGraphsContainer;
 import com.google.security.zynamics.zylib.gui.ColorPanel.ColorPanel;
 import com.google.security.zynamics.zylib.gui.ColorPanel.IColorPanelListener;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.AbstractZyGraph;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.nodes.ZyGraphNode;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.GridLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import javax.swing.JPanel;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
 
 public class ColorCriterionPanel extends JPanel {
   private final ColorPanel selectedColorPanel;
+  private List<Color> palette;
   private final ColorCriterion colorCriterion;
-  private final List<ColorPanel> colorPanels = new ArrayList<>();
+
   private final InternalColorPanelListener colorPanelListener = new InternalColorPanelListener();
 
-  public ColorCriterionPanel(final ColorCriterion colorCriterion) {
+  public ColorCriterionPanel(ColorCriterion colorCriterion, List<Color> colors) {
     super(new BorderLayout());
 
     this.colorCriterion = colorCriterion;
@@ -46,19 +41,26 @@ public class ColorCriterionPanel extends JPanel {
     selectedColorPanel = new ColorPanel(null, false);
     selectedColorPanel.addListener(colorPanelListener);
     selectedColorPanel.addMouseListener(colorPanelListener);
+    updateColors(colors);
   }
 
-  private void createPanel(final List<Color> colors) {
+  void updateColors(List<Color> colors) {
+    if (colors.equals(palette)) {
+      return;
+    }
+    if (palette == null) {
+      selectedColorPanel.setColor(colors.isEmpty() ? Color.WHITE : colors.get(0));
+    }
+    palette = List.copyOf(colors);
     removeAll();
-
     final JPanel mainPanel = new JPanel(new BorderLayout());
     mainPanel.setBorder(new TitledBorder("Edit Color Condition"));
 
-    final JPanel selectedColorPanel = new JPanel(new BorderLayout());
-    selectedColorPanel.setBorder(new EmptyBorder(0, 5, 3, 5));
-    selectedColorPanel.add(selectedColorPanel);
+    final JPanel selected = new JPanel(new BorderLayout());
+    selected.setBorder(new EmptyBorder(0, 5, 3, 5));
+    selected.add(selectedColorPanel);
 
-    final JPanel colorGrid = new JPanel(new GridLayout(1 + colors.size() / 4, 4));
+    final JPanel colorGrid = new JPanel(new GridLayout(0, 4));
     colorGrid.setBorder(new TitledBorder(""));
 
     for (final Color c : colors) {
@@ -68,17 +70,13 @@ public class ColorCriterionPanel extends JPanel {
       final ColorPanel cp = new ColorPanel(c, false);
       colorPanel.add(cp, BorderLayout.CENTER);
 
-      colorPanels.add(cp);
-
       cp.addListener(colorPanelListener);
       cp.addMouseListener(colorPanelListener);
 
       colorGrid.add(colorPanel, BorderLayout.NORTH);
     }
 
-    this.selectedColorPanel.setColor(colors.size() > 0 ? colors.get(0) : Color.WHITE);
-
-    mainPanel.add(selectedColorPanel, BorderLayout.NORTH);
+    mainPanel.add(selected, BorderLayout.NORTH);
 
     final JPanel gridContainer = new JPanel(new BorderLayout());
     gridContainer.add(colorGrid, BorderLayout.NORTH);
@@ -89,35 +87,8 @@ public class ColorCriterionPanel extends JPanel {
     add(mainPanel, BorderLayout.CENTER);
   }
 
-  private void getColors(
-      final Set<Color> colors, final AbstractZyGraph<? extends ZyGraphNode<?>, ?> graph) {
-    for (final ZyGraphNode<?> node : graph.getNodes()) {
-      colors.add(node.getRealizer().getFillColor());
-    }
-  }
-
-  public void delete() {
-    selectedColorPanel.removeListener(colorPanelListener);
-    selectedColorPanel.removeMouseListener(colorPanelListener);
-
-    for (final ColorPanel cp : colorPanels) {
-      cp.removeListener(colorPanelListener);
-      cp.removeMouseListener(colorPanelListener);
-    }
-  }
-
   public Color getColor() {
     return selectedColorPanel.getColor();
-  }
-
-  public void updateColors(final AbstractGraphsContainer graphs) {
-    final Set<Color> colors = new HashSet<>();
-
-    getColors(colors, graphs.getPrimaryGraph());
-    getColors(colors, graphs.getSecondaryGraph());
-    getColors(colors, graphs.getCombinedGraph());
-
-    createPanel(new ArrayList<>(colors));
   }
 
   private class InternalColorPanelListener extends MouseAdapter implements IColorPanelListener {

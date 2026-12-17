@@ -16,10 +16,6 @@ package com.google.security.zynamics.bindiff.project.helpers;
 
 import com.google.security.zynamics.bindiff.enums.EMatchType;
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.graph.CombinedGraph;
-import com.google.security.zynamics.bindiff.graph.edges.CombinedDiffEdge;
-import com.google.security.zynamics.bindiff.graph.edges.SingleDiffEdge;
-import com.google.security.zynamics.bindiff.graph.nodes.CombinedDiffNode;
 import com.google.security.zynamics.bindiff.graph.sorters.AddressPairSorter;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.bindiff.project.matches.BasicBlockMatchData;
@@ -30,6 +26,7 @@ import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawBasicBlock;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawFlowGraph;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawInstruction;
+import com.google.security.zynamics.bindiff.project.userview.FlowGraphViewData;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Pair;
 import java.util.ArrayList;
@@ -136,61 +133,37 @@ public final class MatchesGetter {
     return functionMatch.getBasicBlockMatch(priAddr, ESide.PRIMARY);
   }
 
-  public static EMatchType getFlowGraphsMatchType(
-      final CombinedGraph combinedFlowGraph, final FunctionMatchData functionMatch) {
-    final int basicBlockMatchCount = functionMatch.getBasicBlockMatches().size();
-    final int primaryBasicBlockCount =
-        combinedFlowGraph.getPrimaryGraph().getPrimaryGraph().getNodes().size();
-    final int secondaryBasicBlockCount =
-        combinedFlowGraph.getSecondaryGraph().getSecondaryGraph().getNodes().size();
-
-    if (primaryBasicBlockCount == basicBlockMatchCount
-        && secondaryBasicBlockCount == basicBlockMatchCount) {
-      boolean structuralIdenticalEdges = true;
-
-      for (final CombinedDiffEdge combinedEdge : combinedFlowGraph.getEdges()) {
-        final SingleDiffEdge priEdge = combinedEdge.getPrimaryDiffEdge();
-        final SingleDiffEdge secEdge = combinedEdge.getSecondaryDiffEdge();
-
-        if (priEdge == null || secEdge == null) {
-          structuralIdenticalEdges = false;
-
-          break;
-        }
-      }
-
-      if (structuralIdenticalEdges) {
-        boolean identicalInstructions = true;
-
-        for (final CombinedDiffNode combinedNode : combinedFlowGraph.getNodes()) {
-          final RawBasicBlock priRawNode = (RawBasicBlock) combinedNode.getPrimaryRawNode();
-          final RawBasicBlock secRawNode = (RawBasicBlock) combinedNode.getSecondaryRawNode();
-
-          final BasicBlockMatchData basicBlockMatch =
-              functionMatch.getBasicBlockMatch(priRawNode.getAddress(), ESide.PRIMARY);
-
-          final int priInstructionsCount = priRawNode.getSizeOfInstructions();
-          final int secInstructionsCount = secRawNode.getSizeOfInstructions();
-          final int matchedInstructionsCount = basicBlockMatch.getSizeOfMatchedInstructions();
-
-          if (priInstructionsCount != matchedInstructionsCount
-              || secInstructionsCount != matchedInstructionsCount) {
-
-            identicalInstructions = false;
-
-            break;
-          }
-        }
-
-        if (identicalInstructions) {
-          return EMatchType.IDENTICAL;
-        }
-
-        return EMatchType.INSTRUCTIONS_CHANGED;
+  public static EMatchType getFlowGraphsMatchType(FlowGraphViewData view, FunctionMatchData match) {
+    int matched = match.getBasicBlockMatches().size();
+    for (ESide side : ESide.values()) {
+      var graph = view.getRawGraph(side);
+      if (graph == null || graph.getNodes().size() != matched) {
+        return EMatchType.STRUCTURAL_CHANGED;
       }
     }
-
-    return EMatchType.STRUCTURAL_CHANGED;
+    var combined = view.getCombinedRawGraph();
+    for (var edge : combined.getEdges()) {
+      if (edge.getPrimaryEdge() == null || edge.getSecondaryEdge() == null) {
+        return EMatchType.STRUCTURAL_CHANGED;
+      }
+    }
+    boolean identical = true;
+    for (var node : combined.getNodes()) {
+      var primary = node.getRawNode(ESide.PRIMARY);
+      var secondary = node.getRawNode(ESide.SECONDARY);
+      if (primary == null || secondary == null) {
+        return EMatchType.STRUCTURAL_CHANGED;
+      }
+      var pair = match.getBasicBlockMatch(primary.getAddress(), ESide.PRIMARY);
+      if (pair == null) {
+        return EMatchType.STRUCTURAL_CHANGED;
+      }
+      int count = pair.getSizeOfMatchedInstructions();
+      if (primary.getSizeOfInstructions() != count || secondary.getSizeOfInstructions() != count) {
+        identical = false;
+      }
+    }
+    return identical ? EMatchType.IDENTICAL : EMatchType.INSTRUCTIONS_CHANGED;
   }
 
   public static FunctionMatchData getFunctionMatch(final Diff diff, final RawFlowGraph flowGraph) {

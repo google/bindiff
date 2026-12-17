@@ -23,7 +23,8 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
 
 public class VisibilityCriterionPanel extends JPanel {
-  private final JComboBox<String> visibilityBox = new JComboBox<>();
+  private final JComboBox<VisibilityState> visibilityBox =
+      new JComboBox<>(VisibilityState.values());
 
   private final InternalComboboxListener comboboxListener = new InternalComboboxListener();
 
@@ -45,9 +46,6 @@ public class VisibilityCriterionPanel extends JPanel {
 
     final JPanel comboPanel = new JPanel(new BorderLayout());
     comboPanel.setBorder(new EmptyBorder(5, 5, 5, 5));
-
-    visibilityBox.addItem(VisibilityState.VISIBLE.toString());
-    visibilityBox.addItem(VisibilityState.UNVISIBLE.toString());
 
     comboPanel.add(visibilityBox, BorderLayout.CENTER);
 

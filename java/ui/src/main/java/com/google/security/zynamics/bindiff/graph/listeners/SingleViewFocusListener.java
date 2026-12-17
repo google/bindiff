@@ -14,36 +14,32 @@
 
 package com.google.security.zynamics.bindiff.graph.listeners;
 
-import static com.google.common.base.Preconditions.checkNotNull;
-
-import com.google.security.zynamics.bindiff.graph.SingleGraph;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
+import com.google.security.zynamics.bindiff.enums.ESide;
+import com.google.security.zynamics.bindiff.graph.settings.GraphSettings;
+import java.awt.Component;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 
-public class SingleViewFocusListener extends MouseAdapter {
-  private final SingleGraph graph;
+/** Tracks the active side for the lifetime of the canvas, not the enclosing window. */
+public final class SingleViewFocusListener extends MouseAdapter implements AutoCloseable {
+  private final Component canvas;
+  private final ESide side;
+  private final GraphSettings settings;
 
-  private final ViewTabPanelFunctions controller;
-
-  protected SingleViewFocusListener(
-      final ViewTabPanelFunctions controller, final SingleGraph graph) {
-    this.controller = checkNotNull(controller);
-    this.graph = checkNotNull(graph);
-
-    addListener();
-  }
-
-  public void addListener() {
-    graph.getView().getCanvasComponent().addMouseListener(this);
+  public SingleViewFocusListener(Component canvas, ESide side, GraphSettings settings) {
+    this.canvas = canvas;
+    this.side = side;
+    this.settings = settings;
+    canvas.addMouseListener(this);
   }
 
   @Override
-  public void mouseReleased(final MouseEvent event) {
-    controller.setViewFocus(graph.getSide());
+  public void mouseReleased(MouseEvent event) {
+    settings.setFocusSide(side);
   }
 
-  public void removeListener() {
-    graph.getView().getCanvasComponent().removeMouseListener(this);
+  @Override
+  public void close() {
+    canvas.removeMouseListener(this);
   }
 }

@@ -17,7 +17,9 @@ ln -s "${src_dir}/binexport/binexport2.proto" \
   ui/src/main/proto/binexport2.proto > /dev/null 2>&1 || true
 
 export GHIDRA_INSTALL_DIR="${deps_dir}/ghidra"
-export YFILES_DIR="${deps_dir}/yfiles/v2_17"
+# Paths inside the read-only vendor mount, configured by the release job.
+: "${YFILES_SWING_JAR:?Set the production Swing JAR path}"
+: "${YFILES_SWING_RELEASE_CONFIG:?Set the production ProGuard configuration path}"
 gradle --offline obfuscatedJar
 
 mv ui/build/libs/bindiff-ui-all.out.jar "${out_dir}/bindiff.jar"

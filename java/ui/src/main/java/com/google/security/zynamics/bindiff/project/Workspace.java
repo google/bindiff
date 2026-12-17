@@ -47,7 +47,7 @@ public final class Workspace {
 
   private void createCommentDatabase() {
     //noinspection EmptyTryBlock
-    try (final CommentsDatabase database = new CommentsDatabase(this, true)) {
+    try (final CommentsDatabase database = new CommentsDatabase(getWorkspaceFile(), true)) {
     } catch (final SQLException e) {
       logger.atSevere().withCause(e).log("%s", e.getMessage());
       CMessageBox.showError(parentWindow, e.getMessage());
@@ -59,25 +59,29 @@ public final class Workspace {
       return;
     }
 
-    Diff toRemove = null;
-    for (final Diff workspaceDiff : diffs) {
-      if (workspaceDiff.getMatchesDatabase().equals(diff.getMatchesDatabase())) {
-        toRemove = workspaceDiff;
+    int previous = -1;
+    for (int i = 0; i < diffs.size(); ++i) {
+      if (diffs.get(i).getMatchesDatabase().equals(diff.getMatchesDatabase())) {
+        previous = i;
+        break;
       }
     }
-
-    if (toRemove != null) {
-      diffs.remove(toRemove);
-    }
-
+    Diff replaced = previous < 0 ? null : diffs.remove(previous);
     diffs.add(diff);
 
     if (isLoaded) {
+      try {
+        saveWorkspace();
+      } catch (SQLException | RuntimeException failure) {
+        diffs.remove(diff);
+        if (replaced != null) {
+          diffs.add(previous, replaced);
+        }
+        throw failure;
+      }
       for (final WorkspaceListener listener : listeners) {
         listener.addedDiff(diff);
       }
-
-      saveWorkspace();
     }
   }
 

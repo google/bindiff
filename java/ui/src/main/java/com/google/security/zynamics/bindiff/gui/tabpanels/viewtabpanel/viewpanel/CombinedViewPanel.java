@@ -14,46 +14,22 @@
 
 package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.viewpanel;
 
-import static com.google.common.base.Preconditions.checkNotNull;
-
-import com.google.security.zynamics.bindiff.enums.EGraph;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.CombinedGraphPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphPanel;
-import com.google.security.zynamics.bindiff.project.diff.Diff;
-import com.google.security.zynamics.bindiff.project.userview.ViewData;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphPanelLayout;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import javax.swing.JPanel;
 
 public class CombinedViewPanel extends JPanel {
-  private final ViewTabPanelFunctions controller;
+  private final GraphPanelLayout combinedGraphPanel;
 
-  private final GraphPanel combinedGraphPanel;
-
-  public CombinedViewPanel(
-      final Diff diff, final ViewTabPanelFunctions controller, final ViewData view) {
+  public CombinedViewPanel(GraphPanelLayout panel) {
     super(new BorderLayout());
-    checkNotNull(diff);
-    checkNotNull(controller);
-    checkNotNull(view);
-
-    this.controller = controller;
-
-    combinedGraphPanel = new CombinedGraphPanel(controller, diff, view, EGraph.COMBINED_GRAPH);
-
+    combinedGraphPanel = panel;
     add(combinedGraphPanel, BorderLayout.CENTER);
   }
 
-  public void dispose() {
-    combinedGraphPanel.dispose();
-  }
-
-  public ViewTabPanelFunctions getController() {
-    return controller;
-  }
-
-  public GraphPanel getGraphPanel() {
-    return combinedGraphPanel;
+  public Dimension getGraphComponentSize() {
+    return combinedGraphPanel.getGraphComponentSize();
   }
 
   public void resetDefaultPerspective() {

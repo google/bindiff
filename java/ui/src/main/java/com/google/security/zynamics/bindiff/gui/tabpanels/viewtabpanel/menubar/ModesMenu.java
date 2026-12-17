@@ -14,30 +14,24 @@
 
 package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.menubar;
 
-import static com.google.common.base.Preconditions.checkNotNull;
-
+import com.google.security.zynamics.bindiff.enums.EDiffViewMode;
 import com.google.security.zynamics.bindiff.enums.EGraphSynchronization;
 import com.google.security.zynamics.bindiff.graph.settings.GraphLayoutSettings;
 import com.google.security.zynamics.bindiff.graph.settings.GraphProximityBrowsingSettings;
 import com.google.security.zynamics.bindiff.graph.settings.GraphSettings;
 import com.google.security.zynamics.bindiff.graph.settings.GraphSettingsChangedListenerAdapter;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SwitchToCombinedViewModeAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SwitchToNormalViewModeAction;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.ToggleAutomaticLayoutAction;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.ToggleGraphSynchronizationAction;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.ToggleProximityBrowsingAction;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.ToggleProximityFreezeModeAction;
 import com.google.security.zynamics.bindiff.utils.GuiUtils;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
 import javax.swing.ButtonGroup;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JMenu;
+import javax.swing.JMenuItem;
 import javax.swing.JRadioButtonMenuItem;
-import javax.swing.JSeparator;
 
-public class ModesMenu extends JMenu {
+public final class ModesMenu extends JMenu {
   private final JRadioButtonMenuItem normalViewMode;
   private final JRadioButtonMenuItem combinedViewMode;
 
@@ -47,32 +41,34 @@ public class ModesMenu extends JMenu {
   private final JCheckBoxMenuItem proximityBrowsing;
   private final JCheckBoxMenuItem proximityFreezeMode;
 
-  private InternalSettingsListener settingsListener = new InternalSettingsListener();
+  private final InternalSettingsListener settingsListener = new InternalSettingsListener();
 
-  private ViewTabPanelFunctions controller;
+  private final GraphSettings settings;
 
-  public ModesMenu(final ViewTabPanelFunctions controller) {
+  public ModesMenu(GraphSettings settings) {
     super("Mode");
     setMnemonic('M');
 
-    final int CTRL_MASK = Toolkit.getDefaultToolkit().getMenuShortcutKeyMask();
-    this.controller = checkNotNull(controller);
+    int shortcut = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+    this.settings = settings;
+    var layout = settings.getLayoutSettings();
+    var proximity = settings.getProximitySettings();
 
     normalViewMode =
         GuiUtils.buildRadioButtonMenuItem(
             "Normal View Mode",
             'N',
             KeyEvent.VK_1,
-            CTRL_MASK,
-            new SwitchToNormalViewModeAction(controller));
+            shortcut,
+            new SwitchToNormalViewModeAction(settings));
 
     combinedViewMode =
         GuiUtils.buildRadioButtonMenuItem(
             "Combined View Mode",
             'C',
             KeyEvent.VK_2,
-            CTRL_MASK,
-            new SwitchToCombinedViewModeAction(controller));
+            shortcut,
+            new SwitchToCombinedViewModeAction(settings));
 
     synchronizeGraphs =
         GuiUtils.buildCheckBoxMenuItem(
@@ -80,7 +76,9 @@ public class ModesMenu extends JMenu {
             'S',
             KeyEvent.VK_F8,
             0,
-            new ToggleGraphSynchronizationAction(controller));
+            event ->
+                settings.setGraphSyncMode(
+                    settings.isSync() ? EGraphSynchronization.ASYNC : EGraphSynchronization.SYNC));
 
     automaticLayout =
         GuiUtils.buildCheckBoxMenuItem(
@@ -88,68 +86,53 @@ public class ModesMenu extends JMenu {
             'A',
             KeyEvent.VK_F5,
             0,
-            new ToggleAutomaticLayoutAction(controller));
+            event -> layout.setAutomaticLayouting(!layout.getAutomaticLayouting()));
     proximityBrowsing =
         GuiUtils.buildCheckBoxMenuItem(
             "Proximity Browsing",
             'P',
             KeyEvent.VK_F6,
             0,
-            new ToggleProximityBrowsingAction(controller));
+            event -> proximity.setProximityBrowsing(!proximity.getProximityBrowsing()));
     proximityFreezeMode =
         GuiUtils.buildCheckBoxMenuItem(
             "Proximity Freeze-Mode",
             'F',
             KeyEvent.VK_F7,
             0,
-            new ToggleProximityFreezeModeAction(controller));
+            event -> proximity.setProximityBrowsingFrozen(!proximity.getProximityBrowsingFrozen()));
 
     final ButtonGroup group = new ButtonGroup();
-    normalViewMode.setSelected(true);
     group.add(normalViewMode);
     group.add(combinedViewMode);
 
     add(normalViewMode);
     add(combinedViewMode);
-    add(new JSeparator());
+    addSeparator();
     add(automaticLayout);
     add(proximityBrowsing);
     add(proximityFreezeMode);
-    add(new JSeparator());
+    addSeparator();
     add(synchronizeGraphs);
 
-    final GraphSettings settings = controller.getGraphSettings();
-
-    initStates(settings);
-
+    settingsListener.diffViewModeChanged(settings);
+    settingsListener.graphSyncChanged(settings);
+    settingsListener.autoLayoutChanged(layout);
+    settingsListener.proximityBrowsingChanged(proximity);
+    settingsListener.proximityBrowsingFrozenChanged(proximity);
     settings.addListener(settingsListener);
   }
 
-  private void initStates(final GraphSettings settings) {
-    switch (settings.getDiffViewMode()) {
-      case NORMAL_VIEW:
-        normalViewMode.setSelected(true);
-        break;
-      case COMBINED_VIEW:
-        combinedViewMode.setSelected(true);
-        break;
-      default:
-    }
-
-    automaticLayout.setSelected(settings.getLayoutSettings().getAutomaticLayouting());
-    proximityBrowsing.setSelected(settings.getProximitySettings().getProximityBrowsing());
-    proximityFreezeMode.setSelected(settings.getProximitySettings().getProximityBrowsingFrozen());
-
-    synchronizeGraphs.setSelected(settings.getGraphSyncMode() == EGraphSynchronization.SYNC);
-  }
-
   public void dispose() {
-    controller.getGraphSettings().removeListener(settingsListener);
-    settingsListener = null;
-    controller = null;
+    settings.removeListener(settingsListener);
+    for (var item : getMenuComponents()) {
+      if (item instanceof JMenuItem) {
+        item.setEnabled(false);
+      }
+    }
   }
 
-  private class InternalSettingsListener extends GraphSettingsChangedListenerAdapter {
+  private final class InternalSettingsListener extends GraphSettingsChangedListenerAdapter {
     @Override
     public void autoLayoutChanged(final GraphLayoutSettings settings) {
       automaticLayout.setSelected(settings.getAutomaticLayouting());
@@ -157,15 +140,8 @@ public class ModesMenu extends JMenu {
 
     @Override
     public void diffViewModeChanged(final GraphSettings settings) {
-      switch (settings.getDiffViewMode()) {
-        case NORMAL_VIEW:
-          normalViewMode.setSelected(true);
-          break;
-        case COMBINED_VIEW:
-          combinedViewMode.setSelected(true);
-          break;
-        default:
-      }
+      boolean normal = settings.getDiffViewMode() == EDiffViewMode.NORMAL_VIEW;
+      (normal ? normalViewMode : combinedViewMode).setSelected(true);
     }
 
     @Override

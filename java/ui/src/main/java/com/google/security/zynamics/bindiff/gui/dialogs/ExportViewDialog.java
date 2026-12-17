@@ -20,6 +20,7 @@ import com.google.security.zynamics.zylib.gui.CMessageBox;
 import com.google.security.zynamics.zylib.gui.FileChooser.FileChooserPanel;
 import com.google.security.zynamics.zylib.gui.GuiHelper;
 import com.google.security.zynamics.zylib.io.DirectoryChooser;
+import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.ImageFormat;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.GridLayout;
@@ -27,6 +28,12 @@ import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Locale;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JOptionPane;
@@ -52,7 +59,7 @@ public class ExportViewDialog extends BaseDialog {
   private final JTextField secondaryImageName;
   private final JTextField combinedImageName;
 
-  private final JComboBox<String> imageFormat;
+  private final JComboBox<ImageFormat> imageFormat;
   private final JComboBox<String> captureRegion;
 
   private final JButton okButton = new JButton("Ok");
@@ -88,11 +95,7 @@ public class ExportViewDialog extends BaseDialog {
     combinedImageName =
         TextComponentUtils.addDefaultEditorActions(new JTextField("combined_" + defaultFileName));
 
-    imageFormat = new JComboBox<>();
-    imageFormat.addItem("PNG");
-    imageFormat.addItem("JPEG");
-    imageFormat.addItem("GIF");
-    imageFormat.addItem("SVG");
+    imageFormat = new JComboBox<>(ImageFormat.values());
 
     captureRegion = new JComboBox<>();
     captureRegion.addItem("Graph");
@@ -106,22 +109,30 @@ public class ExportViewDialog extends BaseDialog {
     GuiHelper.centerChildToParent(parent, this, true);
   }
 
-  private boolean confirmOverwrites() {
+  public void setAvailableSides(boolean primary, boolean secondary) {
+    primaryImageName.setEnabled(primary);
+    secondaryImageName.setEnabled(secondary);
+  }
+
+  private File[] destinations() {
+    var files = new ArrayList<File>();
+    if (primaryImageName.isEnabled()) {
+      files.add(getPrimaryImageFile());
+    }
+    if (secondaryImageName.isEnabled()) {
+      files.add(getSecondaryImageFile());
+    }
+    files.add(getCombinedImageFile());
+    return files.toArray(File[]::new);
+  }
+
+  private boolean confirmOverwrites(File[] destinations) {
     String filesToOverwrite = "";
 
-    final File primaryFile = getPrimaryImageFile();
-    if (primaryFile.exists()) {
-      filesToOverwrite += primaryFile.getPath() + "\n";
-    }
-
-    final File secondaryFile = getSecondaryImageFile();
-    if (secondaryFile.exists()) {
-      filesToOverwrite += secondaryFile.getPath() + "\n";
-    }
-
-    final File combinedFile = getCombinedImageFile();
-    if (combinedFile.exists()) {
-      filesToOverwrite += combinedFile.getPath() + "\n";
+    for (File file : destinations) {
+      if (file.exists()) {
+        filesToOverwrite += file.getPath() + "\n";
+      }
     }
 
     if (!filesToOverwrite.equals("")) {
@@ -143,8 +154,7 @@ public class ExportViewDialog extends BaseDialog {
       path += File.separator;
     }
 
-    final String[] fileExtensions = {".png", ".jpeg", ".gif", ".svg"};
-    path += fileName + fileExtensions[imageFormat.getSelectedIndex()];
+    path += fileName + "." + getImageFormat().name().toLowerCase(Locale.ROOT);
 
     return new File(path);
   }
@@ -160,30 +170,32 @@ public class ExportViewDialog extends BaseDialog {
     return null;
   }
 
-  private boolean validatePaths() {
+  // Validate all destinations before prompting or writing the first image.
+  static boolean validDestinations(File... files) {
+    var paths = new HashSet<Path>();
     try {
-      final File primaryFile = getPrimaryImageFile();
-      if (primaryFile.createNewFile()) {
-        // TODO: This can fail
-        primaryFile.delete();
+      for (File file : files) {
+        var path = file.getCanonicalFile().toPath();
+        if (!paths.add(path) || path.getParent() == null) {
+          return false;
+        }
+        if (Files.exists(path)) {
+          if (!Files.isRegularFile(path) || !Files.isWritable(path)) {
+            return false;
+          }
+          for (Path other : paths) {
+            if (!other.equals(path) && Files.exists(other) && Files.isSameFile(path, other)) {
+              return false;
+            }
+          }
+        } else if (!Files.isDirectory(path.getParent()) || !Files.isWritable(path.getParent())) {
+          return false;
+        }
       }
-
-      final File secondaryFile = getSecondaryImageFile();
-      if (secondaryFile.createNewFile()) {
-        // TODO: This can fail
-        secondaryFile.delete();
-      }
-
-      final File combinedFile = getCombinedImageFile();
-      if (combinedFile.createNewFile()) {
-        // TODO: This can fail
-        combinedFile.delete();
-      }
-    } catch (final Exception e) {
+      return true;
+    } catch (IOException | IllegalArgumentException e) {
       return false;
     }
-
-    return true;
   }
 
   private void init() {
@@ -248,44 +260,28 @@ public class ExportViewDialog extends BaseDialog {
     return getImageFile(secondaryImageName.getText());
   }
 
-  public boolean isCaptureAll() {
-    return captureRegion.getSelectedIndex() == 0;
+  public ImageFormat getImageFormat() {
+    return imageFormat.getItemAt(imageFormat.getSelectedIndex());
   }
 
   public boolean isCapturePart() {
     return captureRegion.getSelectedIndex() == 1;
   }
 
-  public boolean isGIF() {
-    return imageFormat.getSelectedIndex() == 2;
-  }
-
-  public boolean isJPEG() {
-    return imageFormat.getSelectedIndex() == 1;
-  }
-
   public boolean isOkPressed() {
     return okPressed;
-  }
-
-  public boolean isPNG() {
-    return imageFormat.getSelectedIndex() == 0;
-  }
-
-  public boolean isSVG() {
-    return imageFormat.getSelectedIndex() == 3;
   }
 
   private class InternalButtonListener implements ActionListener {
     @Override
     public void actionPerformed(final ActionEvent event) {
       if (event.getSource().equals(okButton)) {
-        if (!validatePaths()) {
-          CMessageBox.showInformation(
-              window, "Illegal image file names. Please enter valid names.");
+        var files = destinations();
+        if (!validDestinations(files)) {
+          CMessageBox.showInformation(window, "Choose distinct, writable image files.");
           return;
         }
-        if (!confirmOverwrites()) {
+        if (!confirmOverwrites(files)) {
           return;
         }
 

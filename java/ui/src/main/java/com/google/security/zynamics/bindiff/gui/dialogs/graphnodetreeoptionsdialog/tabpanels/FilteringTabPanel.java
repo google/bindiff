@@ -15,18 +15,23 @@
 package com.google.security.zynamics.bindiff.gui.dialogs.graphnodetreeoptionsdialog.tabpanels;
 
 import com.google.common.collect.Lists;
+import com.google.security.zynamics.bindiff.enums.EMatchState;
+import com.google.security.zynamics.bindiff.enums.EMatchType;
+import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.graph.filter.enums.EMatchStateFilter;
 import com.google.security.zynamics.bindiff.graph.filter.enums.ESelectionFilter;
 import com.google.security.zynamics.bindiff.graph.filter.enums.ESideFilter;
 import com.google.security.zynamics.bindiff.graph.filter.enums.EVisibilityFilter;
 import com.google.security.zynamics.bindiff.gui.dialogs.graphnodetreeoptionsdialog.tabcomponents.AddressRangeFieldPanel;
 import com.google.security.zynamics.bindiff.gui.dialogs.graphnodetreeoptionsdialog.tabcomponents.FilterComboboxPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.graphnodetree.sorter.ISortableTreeNode;
 import com.google.security.zynamics.zylib.disassembly.CAddress;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.GridLayout;
 import java.util.List;
+import java.util.function.Predicate;
 import javax.swing.JPanel;
 import javax.swing.border.LineBorder;
 import javax.swing.border.TitledBorder;
@@ -203,6 +208,44 @@ public class FilteringTabPanel extends JPanel {
     }
 
     return EVisibilityFilter.NONE;
+  }
+
+  /** Capture values once, rather than reading Swing controls for every node. */
+  public Predicate<ISortableTreeNode> nodeFilter() {
+    var start = getStartAddress();
+    var end = getEndAddress();
+    var side = getSideFilter();
+    var selection = getSelectionFilter();
+    var visibility = getVisibilityFilter();
+    var match = getMatchStateFilter();
+    Predicate<IAddress> inRange =
+        address -> address != null && address.compareTo(start) >= 0 && address.compareTo(end) <= 0;
+    return node -> {
+      if (selection != ESelectionFilter.NONE
+              && node.isSelected() != (selection == ESelectionFilter.SELECTED)
+          || visibility != EVisibilityFilter.NONE
+              && node.isVisible() != (visibility == EVisibilityFilter.VISIBLE)) {
+        return false;
+      }
+      if (!(side != ESideFilter.SECONDARY && inRange.test(node.getAddress(ESide.PRIMARY))
+          || side != ESideFilter.PRIMARY && inRange.test(node.getAddress(ESide.SECONDARY)))) {
+        return false;
+      }
+      switch (match) {
+        case MATCHED:
+          return node.getMatchState() == EMatchState.MATCHED;
+        case UNMATCHED:
+          return node.getMatchState() != EMatchState.MATCHED;
+        case MATCHED_IDENTICAL:
+          return node.getMatchType() == EMatchType.IDENTICAL;
+        case MATCHED_INSTRUCTION_CHANGES:
+          return node.getMatchType() == EMatchType.INSTRUCTIONS_CHANGED;
+        case MATCHED_STRUTURAL_CHANGES:
+          return node.getMatchType() == EMatchType.STRUCTURAL_CHANGED;
+        default:
+          return true;
+      }
+    };
   }
 
   public void restoreInitialSettings() {

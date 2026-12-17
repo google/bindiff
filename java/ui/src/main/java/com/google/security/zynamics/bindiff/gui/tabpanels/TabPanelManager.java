@@ -16,49 +16,48 @@ package com.google.security.zynamics.bindiff.gui.tabpanels;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
-import com.google.security.zynamics.bindiff.enums.ESide;
+import com.google.security.zynamics.bindiff.exceptions.GraphCreationException;
 import com.google.security.zynamics.bindiff.gui.components.MaterialChromeTabbedPaneUI;
 import com.google.security.zynamics.bindiff.gui.components.closeablebuttontab.ICloseTabButtonListener;
 import com.google.security.zynamics.bindiff.gui.components.closeablebuttontab.TabButtonComponent;
-import com.google.security.zynamics.bindiff.gui.dialogs.searchresultsdialog.SearchResultsDialog;
-import com.google.security.zynamics.bindiff.gui.tabpanels.detachedviewstabpanel.FunctionDiffViewTabPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.ViewToolbarPanel;
-import com.google.security.zynamics.bindiff.gui.window.MainWindow;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewOpener;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelInitializer;
 import com.google.security.zynamics.bindiff.project.Workspace;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
-import com.google.security.zynamics.bindiff.project.diff.DiffListener;
+import com.google.security.zynamics.bindiff.project.matches.FunctionMatchData;
+import com.google.security.zynamics.bindiff.project.userview.CallGraphViewData;
+import com.google.security.zynamics.bindiff.project.userview.FlowGraphViewData;
 import com.google.security.zynamics.bindiff.project.userview.ViewData;
 import com.google.security.zynamics.bindiff.resources.Colors;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
-import com.google.security.zynamics.zylib.gui.CMessageBox;
 import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import javax.swing.JOptionPane;
+import java.util.function.Consumer;
 import javax.swing.JTabbedPane;
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
 
-public final class TabPanelManager implements Iterable<TabPanel> {
+public final class TabPanelManager implements Iterable<TabPanel>, GraphViewOpener {
   private static final Color WORKSPACE_TAB_COLOR = Color.WHITE;
   private static final Color SINGLE_FUNCTION_DIFF_VIEWS_TAB_COLOR = Color.WHITE;
 
-  private static final ColorSlot[] colorSlots = {
+  private final ColorSlot[] colorSlots = {
     ColorSlot.make(Colors.DIFF_A_VIEW_TABS_COLOR),
     ColorSlot.make(Colors.DIFF_B_VIEW_TABS_COLOR),
     ColorSlot.make(Colors.DIFF_C_VIEW_TABS_COLOR),
     ColorSlot.make(Colors.DIFF_D_VIEW_TABS_COLOR)
   };
 
-  private final InternalCloseTabButtonListener closeTabListener =
-      new InternalCloseTabButtonListener();
+  private final ICloseTabButtonListener closeTabListener =
+      button -> ((GraphViewTab) button.getTabPanel()).requestClose();
 
   private final InternalTabListener tabListener = new InternalTabListener();
 
-  private final MainWindow window;
+  private final Consumer<TabPanel> selectionChanged;
 
   private final JTabbedPane tabbedPane = new JTabbedPane();
 
@@ -66,8 +65,8 @@ public final class TabPanelManager implements Iterable<TabPanel> {
 
   private final Workspace workspace;
 
-  public TabPanelManager(final MainWindow window, final Workspace workspace) {
-    this.window = checkNotNull(window);
+  public TabPanelManager(Workspace workspace, Consumer<TabPanel> selectionChanged) {
+    this.selectionChanged = checkNotNull(selectionChanged);
     this.workspace = checkNotNull(workspace);
 
     tabbedPane.setTabLayoutPolicy(JTabbedPane.WRAP_TAB_LAYOUT);
@@ -81,54 +80,30 @@ public final class TabPanelManager implements Iterable<TabPanel> {
     tabbedPane.addChangeListener(tabListener);
   }
 
-  private Color getTabColor(final TabPanel tab) {
-    if (tab instanceof FunctionDiffViewTabPanel) {
+  private Color registerTabColor(GraphViewTab tab) {
+    if (tab.isFunctionDiffTab()) {
       return SINGLE_FUNCTION_DIFF_VIEWS_TAB_COLOR;
     }
 
-    if (tab instanceof ViewTabPanel) {
-      final Diff diff = ((ViewTabPanel) tab).getDiff();
-
-      for (final ColorSlot slot : colorSlots) {
-        if (slot.diff == diff) {
-          return slot.color;
-        }
+    Diff diff = tab.getDiff();
+    ColorSlot available = null;
+    for (ColorSlot slot : colorSlots) {
+      if (slot.diff == diff) {
+        return slot.color;
+      }
+      if (slot.diff == null && available == null) {
+        available = slot;
       }
     }
-
-    return Colors.GRAY240;
-  }
-
-  private void registerTabColor(final TabPanel tab) {
-    if (tab instanceof ViewTabPanel) {
-      final Diff diff = ((ViewTabPanel) tab).getDiff();
-
-      if (diff.isFunctionDiff()) {
-        return;
-      }
-
-      for (final ColorSlot slot : colorSlots) {
-        if (slot.diff == diff) {
-          return;
-        }
-      }
-
-      for (final ColorSlot slot : colorSlots) {
-        if (slot.diff == null) {
-          final DiffListener diffListener = new InternalDiffListener();
-          diff.addListener(diffListener);
-          slot.diff = diff;
-          slot.diffListener = diffListener;
-
-          return;
-        }
-      }
+    if (available == null) {
+      return Colors.GRAY240;
     }
+    available.diff = diff;
+    return available.color;
   }
 
   private void unregisterTabColor(final Diff diff) {
-    for (final ViewTabPanel panel :
-        window.getController().getTabPanelManager().getViewTabPanels()) {
+    for (final GraphViewTab panel : getViewTabPanels()) {
       if (panel.getDiff() == diff) {
         return;
       }
@@ -136,11 +111,27 @@ public final class TabPanelManager implements Iterable<TabPanel> {
 
     for (final ColorSlot slot : colorSlots) {
       if (slot.diff == diff) {
-        slot.diff.removeListener(slot.diffListener);
         slot.diff = null;
-        slot.diffListener = null;
       }
     }
+  }
+
+  @Override
+  public void openCallGraph(
+      CallGraphViewData view, IAddress primaryAddress, Consumer<String> progress)
+      throws GraphCreationException {
+    var tab = GraphTabFactory.create(this, workspace, view, null);
+    ViewTabPanelInitializer.openCallGraph(
+        tab, primaryAddress, progress, this::addTab, this::removeTab, this::selectTab);
+  }
+
+  @Override
+  public void openFlowGraph(
+      FlowGraphViewData view, FunctionMatchData match, Consumer<String> progress)
+      throws GraphCreationException {
+    var tab = GraphTabFactory.create(this, workspace, view, match);
+    ViewTabPanelInitializer.open(
+        tab, progress, this::addTab, this::removeTab, () -> selectTab(tab));
   }
 
   public void addTab(final TabPanel tab) {
@@ -151,13 +142,11 @@ public final class TabPanelManager implements Iterable<TabPanel> {
     final TabButtonComponent tabButtonComponent;
     final Color tabColor;
 
-    if (tab instanceof WorkspaceTabPanel) {
+    if (!(tab instanceof GraphViewTab)) {
       tabButtonComponent = new TabButtonComponent(tabbedPane, tab, tab.getIcon(), false);
       tabColor = WORKSPACE_TAB_COLOR;
     } else {
-      registerTabColor(tab);
-
-      tabColor = getTabColor(tab);
+      tabColor = registerTabColor((GraphViewTab) tab);
 
       tabButtonComponent = new TabButtonComponent(tabbedPane, tab, tab.getIcon(), true);
       tabButtonComponent.addListener(closeTabListener);
@@ -173,40 +162,14 @@ public final class TabPanelManager implements Iterable<TabPanel> {
     return tabbedPane;
   }
 
-  public ViewTabPanel getTabPanel(
+  public GraphViewTab getTabPanel(
       final IAddress priFunctionAddr, final IAddress secFunctionAddr, final Diff diff) {
     for (final TabPanel panel : tabPanels) {
-      if (panel instanceof ViewTabPanel) {
-        final ViewData view = ((ViewTabPanel) panel).getView();
+      if (panel instanceof GraphViewTab) {
+        final ViewData view = ((GraphViewTab) panel).getView();
 
-        if (view.getGraphs().getDiff() != diff) {
-          continue;
-        }
-        final IAddress priAddr = view.getAddress(ESide.PRIMARY);
-        final IAddress secAddr = view.getAddress(ESide.SECONDARY);
-
-        if (view.isCallGraphView()
-            && priAddr == null
-            && secAddr == null
-            && priFunctionAddr == null
-            && secFunctionAddr == null) {
-          return (ViewTabPanel) panel;
-        } else if (view.isFlowGraphView()) {
-          boolean priIsEqual = priAddr == null && priFunctionAddr == null;
-
-          if (priAddr != null && priFunctionAddr != null) {
-            priIsEqual = priAddr.equals(priFunctionAddr);
-          }
-
-          boolean secIsEqual = secAddr == null && secFunctionAddr == null;
-
-          if (secAddr != null && secFunctionAddr != null) {
-            secIsEqual = secAddr.equals(secFunctionAddr);
-          }
-
-          if (priIsEqual && secIsEqual) {
-            return (ViewTabPanel) panel;
-          }
+        if (view.getDiff() == diff && view.hasAddresses(priFunctionAddr, secFunctionAddr)) {
+          return (GraphViewTab) panel;
         }
       }
     }
@@ -214,25 +177,25 @@ public final class TabPanelManager implements Iterable<TabPanel> {
     return null;
   }
 
-  public List<ViewTabPanel> getViewTabPanels() {
-    final List<ViewTabPanel> viewTabPanels = new ArrayList<>();
+  public List<GraphViewTab> getViewTabPanels() {
+    final List<GraphViewTab> viewTabPanels = new ArrayList<>();
 
     for (final TabPanel panel : tabPanels) {
-      if (panel instanceof ViewTabPanel) {
-        viewTabPanels.add((ViewTabPanel) panel);
+      if (panel instanceof GraphViewTab) {
+        viewTabPanels.add((GraphViewTab) panel);
       }
     }
 
     return viewTabPanels;
   }
 
-  public List<ViewTabPanel> getViewTabPanels(final boolean isFunctionDiff) {
-    final List<ViewTabPanel> viewTabPanels = new ArrayList<>();
+  public List<GraphViewTab> getViewTabPanels(final boolean isFunctionDiff) {
+    final List<GraphViewTab> viewTabPanels = new ArrayList<>();
 
     for (final TabPanel panel : tabPanels) {
-      if (panel instanceof ViewTabPanel
-          && ((ViewTabPanel) panel).getDiff().isFunctionDiff() == isFunctionDiff) {
-        viewTabPanels.add((ViewTabPanel) panel);
+      if (panel instanceof GraphViewTab
+          && ((GraphViewTab) panel).getDiff().isFunctionDiff() == isFunctionDiff) {
+        viewTabPanels.add((GraphViewTab) panel);
       }
     }
 
@@ -249,15 +212,19 @@ public final class TabPanelManager implements Iterable<TabPanel> {
   }
 
   public void removeListener() {
-    tabbedPane.addChangeListener(tabListener);
+    tabbedPane.removeChangeListener(tabListener);
   }
 
   public void removeTab(final TabPanel tab) {
     tabPanels.remove(tab);
-
-    final int index = tabbedPane.indexOfComponent(tab);
-
-    tabbedPane.remove(index);
+    // Startup may fail before insertion or while the tab header is being created.
+    try {
+      tabbedPane.remove(tab);
+    } finally {
+      if (tab instanceof GraphViewTab) {
+        unregisterTabColor(((GraphViewTab) tab).getDiff());
+      }
+    }
   }
 
   public void selectTab(final TabPanel tabPanel) {
@@ -266,52 +233,22 @@ public final class TabPanelManager implements Iterable<TabPanel> {
 
   public void selectTabPanel(
       final IAddress priFunctionAddr, final IAddress secFunctionAddr, final Diff diff) {
-    final ViewTabPanel panel = getTabPanel(priFunctionAddr, secFunctionAddr, diff);
+    final GraphViewTab panel = getTabPanel(priFunctionAddr, secFunctionAddr, diff);
     if (panel != null) {
       selectTab(panel);
     }
   }
 
-  public void updateSelectedTabIcon() {
-    final int index = tabbedPane.getSelectedIndex();
-    final TabButtonComponent component = (TabButtonComponent) tabbedPane.getTabComponentAt(index);
-    if (component != null) {
-      component.setIcon(tabPanels.get(index).getIcon());
-      component.updateUI();
-    }
-  }
-
-  public void updateSelectedTabTitle(final String tabTitle) {
-    final int index = tabbedPane.getSelectedIndex();
-    final TabButtonComponent component = (TabButtonComponent) tabbedPane.getTabComponentAt(index);
-    if (component != null) {
-      component.setTitle(tabTitle);
-      component.updateUI();
-    }
-  }
-
-  private class InternalCloseTabButtonListener implements ICloseTabButtonListener {
-    @Override
-    public boolean closing(final TabButtonComponent tabButtonComponent) {
-      final ViewTabPanel tabPanel = (ViewTabPanel) tabButtonComponent.getTabPanel();
-
-      final ViewData viewData = tabPanel.getView();
-      if (tabPanel.getController().hasChanged()) {
-        tabPanel.getTabPanelManager().selectTab(tabPanel);
-
-        final int answer =
-            CMessageBox.showYesNoCancelQuestion(
-                window, String.format("'%s' has been modified. Save?", viewData.getViewName()));
-        if (answer == JOptionPane.CANCEL_OPTION) {
-          return false;
-        }
-
-        tabPanel.getController().closeView(answer == JOptionPane.YES_OPTION);
-      } else {
-        tabPanel.getController().closeView(false);
+  /** A background save must update its own header even if another tab was selected. */
+  public static void refreshTab(GraphViewTab tab) {
+    if (tab.getParent() instanceof JTabbedPane) {
+      var pane = (JTabbedPane) tab.getParent();
+      int index = pane.indexOfComponent(tab);
+      pane.setTitleAt(index, tab.getTitle());
+      var header = pane.getTabComponentAt(index);
+      if (header instanceof TabButtonComponent) {
+        ((TabButtonComponent) header).setIcon(tab.getIcon());
       }
-
-      return true;
     }
   }
 
@@ -319,23 +256,14 @@ public final class TabPanelManager implements Iterable<TabPanel> {
     protected final Color color;
 
     protected Diff diff;
-    protected DiffListener diffListener;
 
     private ColorSlot(final Color color) {
       this.color = checkNotNull(color);
       this.diff = null;
-      this.diffListener = null;
     }
 
     protected static ColorSlot make(final Color color) {
       return new ColorSlot(color);
-    }
-  }
-
-  private class InternalDiffListener implements DiffListener {
-    @Override
-    public void closedView(final Diff diff) {
-      unregisterTabColor(diff);
     }
   }
 
@@ -344,21 +272,12 @@ public final class TabPanelManager implements Iterable<TabPanel> {
     public void stateChanged(final ChangeEvent changeEvent) {
       final TabPanel tabPanel = (TabPanel) tabbedPane.getSelectedComponent();
 
-      window.updateTitle(workspace, tabPanel);
-
-      window.setJMenuBar(tabPanel.getMenuBar());
-
-      for (final TabPanel tab : tabPanels) {
-        if (tab instanceof ViewTabPanel) {
-          final ViewToolbarPanel toolbar = ((ViewTabPanel) tab).getToolbar();
-          final SearchResultsDialog dlg = toolbar.getSearchResultsDialog();
-          if (tabPanel == tab) {
-            dlg.setVisible(dlg.getReshowDialog());
-          } else {
-            final boolean reshow = dlg.isVisible() || dlg.getReshowDialog();
-            dlg.setVisible(false);
-            dlg.setReshowDialog(reshow);
-          }
+      if (tabPanel != null) {
+        selectionChanged.accept(tabPanel);
+      }
+      for (TabPanel tab : tabPanels) {
+        if (tab instanceof GraphViewTab) {
+          ((GraphViewTab) tab).setTabActive(tab == tabPanel);
         }
       }
     }
