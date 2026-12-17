@@ -20,6 +20,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -52,28 +55,64 @@ public final class GraphImage {
   }
 
   public void write(String filename, ImageFormat format) throws IOException {
-    final Path target = Path.of(filename).toAbsolutePath();
-    if (target.getParent() == null) {
-      throw new IOException("Invalid image destination: " + target);
-    }
-    checkTarget(target);
-    final Path temporary = Files.createTempFile(target.getParent(), ".bindiff-", ".tmp");
-    try {
-      format.write(temporary.toString(), size, this::paint);
+    writeAll(Map.of(Path.of(filename), this), format);
+  }
+
+  /** Stages every image before publishing each destination by name. */
+  public static void writeAll(Map<Path, GraphImage> images, ImageFormat format) throws IOException {
+    final Map<Path, GraphImage> targets = new LinkedHashMap<>();
+    final var names = new HashSet<Path>();
+    for (var entry : images.entrySet()) {
+      final Path target = entry.getKey().toAbsolutePath();
+      if (target.getParent() == null) {
+        throw new IOException("Invalid image destination: " + target);
+      }
       checkTarget(target);
-      try {
-        Files.move(
-            temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-      } catch (AtomicMoveNotSupportedException e) {
-        Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+      if (!names.add(target.getParent().toRealPath().resolve(target.getFileName()))) {
+        throw new IOException("Duplicate image destination: " + target);
+      }
+      targets.put(target, Objects.requireNonNull(entry.getValue()));
+    }
+
+    final Map<Path, Path> staged = new LinkedHashMap<>();
+    try {
+      for (var entry : targets.entrySet()) {
+        final Path temporary =
+            Files.createTempFile(entry.getKey().getParent(), ".bindiff-", ".tmp");
+        staged.put(entry.getKey(), temporary);
+        final GraphImage image = entry.getValue();
+        format.write(temporary.toString(), image.size, image::paint);
+      }
+      for (var target : targets.keySet()) {
+        checkTarget(target);
+      }
+      final var pending = staged.entrySet().iterator();
+      while (pending.hasNext()) {
+        final var entry = pending.next();
+        checkTarget(entry.getKey());
+        move(entry.getValue(), entry.getKey());
+        pending.remove();
       }
     } catch (IOException | RuntimeException | Error failure) {
-      try {
-        Files.deleteIfExists(temporary);
-      } catch (IOException | RuntimeException cleanup) {
-        failure.addSuppressed(cleanup);
+      for (var temporary : staged.values()) {
+        try {
+          Files.deleteIfExists(temporary);
+        } catch (IOException | RuntimeException | Error cleanup) {
+          if (cleanup != failure) {
+            failure.addSuppressed(cleanup);
+          }
+        }
       }
       throw failure;
+    }
+  }
+
+  private static void move(Path temporary, Path target) throws IOException {
+    try {
+      Files.move(
+          temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (AtomicMoveNotSupportedException e) {
+      Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
     }
   }
 

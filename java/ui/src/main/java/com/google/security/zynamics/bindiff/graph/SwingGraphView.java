@@ -580,10 +580,18 @@ final class SwingGraphView implements AutoCloseable {
     image(viewportOnly).write(filename, format);
   }
 
+  boolean hasViewport() {
+    var size = canvas.getInnerSize();
+    return size.getWidth() >= 1 && size.getHeight() >= 1;
+  }
+
   GraphImage image(boolean viewportOnly) throws IOException {
     requireEdt();
     if (closed) {
       throw new IllegalStateException("Graph view closed");
+    }
+    if (viewportOnly && !hasViewport()) {
+      throw new IOException("Expand the graph pane before exporting its current view.");
     }
     RectD bounds = viewportOnly ? canvas.getViewport() : graphBounds();
     if (bounds.getWidth() <= 0 || bounds.getHeight() <= 0) {

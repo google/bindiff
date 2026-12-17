@@ -299,8 +299,8 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
 
   private void loadWorkspace(File workspaceFile, boolean showProgressDialog) {
     try {
-      if (getWorkspace().isLoaded()) {
-        getWorkspace().closeWorkspace();
+      if (getWorkspace().isLoaded() && !closeWorkspace()) {
+        return;
       }
 
       Workspace workspace = getWorkspace();
@@ -356,10 +356,8 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
 
       loadWorkspace(workspaceFile, true);
 
-      // TODO(cblichmann): Ensure that a new default workspace can only be set after it has been
-      //                   loaded successfully.
-      // Set default workspace?
-      if (openFileDlg.isSelectedCheckBox()) {
+      if (openFileDlg.isSelectedCheckBox()
+          && workspaceFile.equals(getWorkspace().getWorkspaceFile())) {
         BinDiffConfig.getInstance()
             .getMainSettings()
             .setDefaultWorkspace(workspaceFile.getAbsolutePath());
@@ -473,6 +471,12 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
 
   public boolean closeWorkspace() {
     Set<Diff> diffsToClose = new HashSet<>(getWorkspace().getDiffList());
+    // A standalone function view can have pending edits before its first Save As.
+    for (var tab : getMainWindow().getController().getTabPanelManager().getViewTabPanels()) {
+      if (tab.hasChanged()) {
+        diffsToClose.add(tab.getDiff());
+      }
+    }
 
     if (!closeDiffs(diffsToClose)) {
       return false;

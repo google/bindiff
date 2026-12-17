@@ -94,14 +94,13 @@ public class WindowFunctions {
   public void exitBinDiff() {
     WorkspaceTabPanelFunctions workspaceController =
         tabPanelManager.getWorkspaceTabPanel().getController();
-    if (workspaceController.closeWorkspace()) {
-      workspaceController.closeDialogs();
-
-      saveConfigFile();
-
-      logger.atInfo().log("BinDiff closed normally");
+    if (!workspaceController.closeWorkspace()) {
+      return;
     }
 
+    workspaceController.closeDialogs();
+    saveConfigFile();
+    logger.atInfo().log("BinDiff closed normally");
     System.exit(0);
   }
 

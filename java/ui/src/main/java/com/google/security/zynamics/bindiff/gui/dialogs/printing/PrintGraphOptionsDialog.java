@@ -44,14 +44,15 @@ public class PrintGraphOptionsDialog extends BaseDialog {
   private Color bar;
   private GraphPrintOptions result;
 
-  PrintGraphOptionsDialog(Window parent, GraphPrintOptions options) {
+  PrintGraphOptionsDialog(Window parent, GraphPrintOptions options, boolean hasViewport) {
     super(parent, "Print Options");
     setDefaultCloseOperation(DISPOSE_ON_CLOSE);
     rows.setText(Integer.toString(options.rows));
     columns.setText(Integer.toString(options.columns));
     title.setText(options.title);
     fontSize.setText(Integer.toString(options.fontSize));
-    area.setSelectedIndex(options.viewport ? 1 : 0);
+    area.setSelectedIndex(hasViewport && options.viewport ? 1 : 0);
+    area.setEnabled(hasViewport);
     coordinates.setSelected(options.coordinates);
     text = options.textColor;
     bar = options.barColor;

@@ -1990,6 +1990,12 @@ public final class SwingGraphViewsTest {
     var secondary = (GraphPanelLayout) split.getRightComponent();
     var showPrimary = menu.getItem(0);
     var showSecondary = menu.getItem(1);
+    var menuBar = tab.getMenuBar();
+    var focus =
+        menuBar
+            .getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .get(showSecondary.getAccelerator());
+    check(menuBar.getActionMap().get(focus) == null, "F10 reserved for the Window menu");
     var overviews = menu.getItem(2);
     var reset = menu.getItem(4);
     check(
@@ -5813,6 +5819,52 @@ public final class SwingGraphViewsTest {
   }
 
   @Test
+  public void commentsWithMixedLineEndingsPaintAndSearchByDisplayRow() throws Exception {
+    runOnEdt(
+        () -> {
+          var match = match(1).withBasicBlockMatches(List.of(pair(1), pair(2)));
+          var left = flow(PRIMARY);
+          var right = flow(SECONDARY);
+          var block = right.getBasicBlock(new CAddress(1));
+          var model = RawCombinedFlowGraphBuilder.buildRawCombinedFlowGraph(match, left, right);
+          var data = new FlowGraphViewData(flowOwner(), model);
+          for (var note : List.of("alpha\rbeta", "alpha\r\r\nbeta", "alpha\r\nbeta")) {
+            block.setComment(note);
+            try (var views = SwingGraphViews.forFlows(data, match)) {
+              var settings = SwingSettingsTest.settings();
+              settings.setDiffViewMode(EDiffViewMode.COMBINED_VIEW);
+              views.bind(settings);
+              var pane = views.view(SECONDARY_GRAPH);
+              var label = pane.node(block).getLabels().getItem(0);
+              render(pane, false);
+              check(!label.getText().contains("\r"), "display row delimiters");
+              check(views.findText("beta", false, false), "literal on second line");
+              var combined = views.view(COMBINED_GRAPH);
+              render(combined, false);
+              views.setSearchOption(GraphViewCommands.SearchOption.REGEX, true);
+              check(views.findText(".*", false, false), "regex across display lines");
+              combined.canvas.setSize(800, 500);
+              arrange(combined.canvas);
+              combined.canvas.setZoom(1.5);
+              render(combined, true);
+              check(note.equals(block.getComment()), "display does not rewrite stored comments");
+            }
+          }
+        });
+  }
+
+  @Test
+  public void orthogonalLayoutAcceptsLegacyZeroDistance() throws Exception {
+    runOnEdt(
+        () -> {
+          var settings = SwingSettingsTest.settings().getLayoutSettings();
+          settings.setDefaultGraphLayout(EGraphLayout.ORTHOGONAL);
+          settings.setMinimumOrthogonalNodeDistance(0);
+          SwingGraphLayout.create(settings, true);
+        });
+  }
+
+  @Test
   public void flowLabelsRetainInstructionColorsAcrossSearchAndEdits() throws Exception {
     runOnEdt(
         () -> {
@@ -5837,6 +5889,20 @@ public final class SwingGraphViewsTest {
             }
             check(views.findText("row", false, false), "search for instruction");
             var combined = views.view(COMBINED_GRAPH);
+            var marked = temporary.getRoot().toPath().resolve("marked.svg");
+            combined.export(marked.toString(), ImageFormat.SVG, false);
+            var rectangles = readSvg(marked).getElementsByTagName("rect");
+            var tint = Colors.SEARCH_HIGHLIGHT_COLOR;
+            String fill =
+                String.format("rgb(%d,%d,%d)", tint.getRed(), tint.getGreen(), tint.getBlue());
+            boolean hasFill = false;
+            for (int i = 0; i < rectangles.getLength(); i++) {
+              var rect = (org.w3c.dom.Element) rectangles.item(i);
+              hasFill |=
+                  fill.equals(rect.getAttribute("fill"))
+                      && "none".equals(rect.getAttribute("stroke"));
+            }
+            check(hasFill, "inline search fill distinct from node border");
             check(
                 !colorBounds(render(combined, false), Colors.SEARCH_HIGHLIGHT_COLOR).isEmpty(),
                 "search highlight over instruction");
@@ -5849,6 +5915,23 @@ public final class SwingGraphViewsTest {
             var text = readSvg(out).getTextContent();
             check(
                 text.contains("row") && text.contains("updated"), "styled SVG contains real text");
+          }
+        });
+  }
+
+  @Test
+  public void collapsedPaneRetainsWholeGraphForPrinting() throws Exception {
+    runOnEdt(
+        () -> {
+          var side = flow(SECONDARY);
+          var model = RawCombinedFlowGraphBuilder.buildRawCombinedFlowGraph(null, null, side);
+          try (var views = new SwingGraphViews(model, node -> "Block")) {
+            var pane = views.view(SECONDARY_GRAPH);
+            pane.canvas.setSize(0, 400);
+            arrange(pane.canvas);
+            check(!pane.hasViewport(), "collapsed viewport unavailable");
+            assertThrows(IOException.class, () -> pane.image(true));
+            check(render(pane, false).getWidth() > 0, "whole graph still renders");
           }
         });
   }
@@ -6544,6 +6627,29 @@ public final class SwingGraphViewsTest {
             checkFlowShape(tab, 3, 2);
             editPair(tab, true);
             checkFlowShape(tab, 2, 1);
+
+            var sync = menuItem(modes, "Synchronize Graphs");
+            var flow = (FlowGraphViewData) tab.getView();
+            var left = flow.getRawGraph(PRIMARY).getBasicBlock(new CAddress(1));
+            var right = flow.getRawGraph(SECONDARY).getBasicBlock(new CAddress(11));
+            var pane = views.view(PRIMARY_GRAPH);
+            pane.canvas.setSize(800, 440);
+            arrange(pane.canvas);
+            for (boolean linked : List.of(false, true)) {
+              if (sync.isSelected() != linked) {
+                sync.doClick(0);
+              }
+              var center = pane.node(left).getLayout().getCenter();
+              pane.canvas.zoomTo(1, center);
+              var start = pane.canvas.worldToViewCoordinates(center);
+              double x = left.getX();
+              double peerX = right.getX();
+              dragLeft(pane, (int) start.getX(), (int) start.getY(), 40, 0, 0);
+              check(Math.abs(left.getX() - x - 40) < 0.01, "drag after match edit");
+              check(
+                  Math.abs(right.getX() - peerX - (linked ? 40 : 0)) < 0.01,
+                  "drag uses current synchronization after match edit");
+            }
           });
     } finally {
       runOnEdt(() -> tab.closeView(false));
@@ -7085,6 +7191,82 @@ public final class SwingGraphViewsTest {
   }
 
   @Test
+  public void saveAsDetachedFunctionEnablesEditingAndLoadsWorkspaceNotes() throws Exception {
+    var workspace = commentWorkspace();
+    var source = savedFunction(workspace);
+    var workspaceFile = workspace.getWorkspaceFile();
+    try (var db = new CommentsDatabase(workspaceFile, false)) {
+      db.writeBasicblockComment("source-A", new CAddress(1), new CAddress(1), "existing block");
+      db.writeInstructionComment(
+          "source-B",
+          new CAddress(11),
+          new CAddress(11),
+          ECommentPlacement.ABOVE_LINE,
+          "existing row");
+    }
+    workspace.closeWorkspace();
+    var tab = loadEditingTab(workspace, source);
+    var loader = new WorkspaceLoader(workspaceFile, workspace);
+    loader.loadMetaData();
+    check(loader.getErrorMessage().isEmpty(), loader.getErrorMessage());
+    var folder = temporary.newFolder("Function Diff Views", "attached");
+    try {
+      try (var copy =
+          new FunctionDiffSaveAs(
+              source,
+              new File(folder, "Attached.BinDiff"),
+              new File(folder, "Left.BinExport"),
+              new File(folder, "Right.BinExport"))) {
+        copy.prepare();
+        runOnEdt(() -> tab.finishSaveAs(copy));
+      }
+      runOnEdt(
+          () -> {
+            var flow = (FlowGraphViewData) tab.getView();
+            var left = flow.getRawGraph(PRIMARY).getBasicBlock(new CAddress(1));
+            var right = flow.getRawGraph(SECONDARY).getBasicBlock(new CAddress(11));
+            check(
+                left.getComment().equals("existing block")
+                    && right
+                        .getInstruction(new CAddress(11))
+                        .getComment(ECommentPlacement.ABOVE_LINE)
+                        .equals("existing row")
+                    && !tab.hasChanged(),
+                "workspace notes are restored without becoming edits");
+            var menu = tab.getMenuBar().getMenu(0);
+            check(
+                menuItem(menu, "Edit Comments...").isVisible()
+                    && menuItem(menu, "Add Basic Block Match").isVisible(),
+                "editing is available without reopening");
+            selectBlock(tab, PRIMARY, 1);
+            tab.editComments(
+                PRIMARY,
+                editor -> {
+                  noteAt(editor, 0).setText("updated block");
+                  return true;
+                });
+            check(tab.hasChanged(), "comment edit is pending");
+            tab.saveEdits();
+            editPair(tab, false);
+            check(tab.pendingMatches() != null, "match edit is available after attachment");
+          });
+      try (var db = new CommentsDatabase(workspaceFile, false)) {
+        check(
+            "updated block"
+                    .equals(
+                        db.readBasicblockComments("source-A", new CAddress(1)).get(new CAddress(1)))
+                && "existing row"
+                    .equals(
+                        db.readInstructionComments("source-B", new CAddress(11))
+                            .get(Pair.make(new CAddress(11), ECommentPlacement.ABOVE_LINE))),
+            "saving preserves the other side's existing note");
+      }
+    } finally {
+      runOnEdt(() -> tab.closeView(false));
+    }
+  }
+
+  @Test
   public void openSavedFunctionWithoutPreload() throws Exception {
     checkFunctionReopen(false);
   }
@@ -7188,7 +7370,10 @@ public final class SwingGraphViewsTest {
           () -> {
             manager.selectTab(tab);
             var menu = tab.getMenuBar().getMenu(0);
-            check(menuItem(menu, "Save View As...").isEnabled(), "save a clean function diff");
+            var saveAs = menuItem(menu, "Save View As...");
+            check(saveAs.isEnabled(), "save a clean function diff");
+            var zoom = menuItem(menu(tab, "Graphs"), "Zoom to Selected");
+            check(!zoom.getAccelerator().equals(saveAs.getAccelerator()), "distinct zoom shortcut");
             check(!menuItem(menu, "Save Comments").isEnabled(), "no pending edits");
             var pane = tab.getController().view(PRIMARY_GRAPH);
             pane.canvas

@@ -88,12 +88,13 @@ public class ExportViewDialog extends BaseDialog {
         new FileChooserPanel(
             defaultDirectory.getPath(), directoryChooserListener, "...", 0, ROW_HEIGHT, 0);
 
+    String name = imageBaseName(defaultFileName);
     primaryImageName =
-        TextComponentUtils.addDefaultEditorActions(new JTextField("primary_" + defaultFileName));
+        TextComponentUtils.addDefaultEditorActions(new JTextField("primary_" + name));
     secondaryImageName =
-        TextComponentUtils.addDefaultEditorActions(new JTextField("secondary_" + defaultFileName));
+        TextComponentUtils.addDefaultEditorActions(new JTextField("secondary_" + name));
     combinedImageName =
-        TextComponentUtils.addDefaultEditorActions(new JTextField("combined_" + defaultFileName));
+        TextComponentUtils.addDefaultEditorActions(new JTextField("combined_" + name));
 
     imageFormat = new JComboBox<>(ImageFormat.values());
 
@@ -107,6 +108,11 @@ public class ExportViewDialog extends BaseDialog {
     setMinimumSize(new Dimension(DIALOG_WIDTH, DIALOG_HEIGHT));
 
     GuiHelper.centerChildToParent(parent, this, true);
+  }
+
+  static String imageBaseName(String title) {
+    // Demangled function names can contain separators or reserved filename characters.
+    return title.replaceAll("[\\p{Cntrl}<>:\"/\\\\|?*]", "_");
   }
 
   public void setAvailableSides(boolean primary, boolean secondary) {
@@ -175,6 +181,9 @@ public class ExportViewDialog extends BaseDialog {
     var paths = new HashSet<Path>();
     try {
       for (File file : files) {
+        if (Files.isSymbolicLink(file.toPath())) {
+          return false;
+        }
         var path = file.getCanonicalFile().toPath();
         if (!paths.add(path) || path.getParent() == null) {
           return false;

@@ -20,6 +20,9 @@ public final class ExportViewDialogTest {
   private ExportViewDialogTest() {}
 
   public static void run() throws IOException {
+    if (!"ns__foo_T___a_b".equals(ExportViewDialog.imageBaseName("ns::foo<T>/\\a:b"))) {
+      throw new AssertionError("Function title contains invalid filename characters");
+    }
     var directory = Files.createTempDirectory("bindiff-export");
     var first = directory.resolve("primary.png");
     var other = directory.resolve("secondary.png");

@@ -81,11 +81,7 @@ public class WorkspaceMenu extends JMenu implements WorkspaceListener {
 
       add(
           GuiUtils.buildMenuItem(
-              minimizeWorkspacePath(workspace),
-              e -> {
-                controller.closeWorkspace();
-                controller.loadWorkspace(workspace);
-              }));
+              minimizeWorkspacePath(workspace), e -> controller.loadWorkspace(workspace)));
     }
   }
 

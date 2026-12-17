@@ -13,6 +13,7 @@
 package com.google.security.zynamics.bindiff.graph;
 
 import com.google.security.zynamics.bindiff.config.BinDiffConfig;
+import com.google.security.zynamics.bindiff.database.CommentsDatabase;
 import com.google.security.zynamics.bindiff.database.MatchesDatabase;
 import com.google.security.zynamics.bindiff.enums.EGraph;
 import com.google.security.zynamics.bindiff.enums.ESide;
@@ -38,6 +39,7 @@ import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.menubar.S
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphViewToolbar;
 import com.google.security.zynamics.bindiff.io.CommentsWriter;
 import com.google.security.zynamics.bindiff.project.Workspace;
+import com.google.security.zynamics.bindiff.project.diff.DiffLoader.FlowComments;
 import com.google.security.zynamics.bindiff.project.diff.FunctionDiffSaveAs;
 import com.google.security.zynamics.bindiff.project.matches.FunctionMatchData;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedFunction;
@@ -52,15 +54,21 @@ import com.google.security.zynamics.zylib.general.ClipboardHelpers;
 import com.google.security.zynamics.zylib.gui.CColorChooser;
 import com.google.security.zynamics.zylib.gui.CMessageBox;
 import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
+import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.GraphImage;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -71,6 +79,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
@@ -79,6 +88,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPopupMenu;
 import javax.swing.JToolBar;
+import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 
 /** Application graph tab backed by yFiles for Java Swing. */
@@ -90,7 +100,8 @@ public final class SwingGraphTab extends GraphViewTab {
   private final JMenuBar menus = new JMenuBar();
   private final ModesMenu modes;
   private final Workspace workspace;
-  private final File workspaceFile;
+  private File workspaceFile;
+  private final List<Component> editActions = new ArrayList<>();
   private final Set<RawBasicBlock> editedBlocks =
       Collections.newSetFromMap(new IdentityHashMap<>());
   private final JMenuItem saveComments =
@@ -176,7 +187,8 @@ public final class SwingGraphTab extends GraphViewTab {
             export.setEnabled(combinedPrint.isEnabled());
           });
       menu.addSeparator();
-      if (data.isFlowGraphView() && workspaceFile != null) {
+      if (data.isFlowGraphView()) {
+        int firstEditItem = menu.getMenuComponentCount();
         if (ownsMatch()) {
           var add = menu.add(GuiUtils.buildMenuItem(ADD_MATCH, 'B', e -> changeMatch(true)));
           var remove = menu.add(GuiUtils.buildMenuItem(DELETE_MATCH, 'D', e -> changeMatch(false)));
@@ -206,16 +218,14 @@ public final class SwingGraphTab extends GraphViewTab {
         saveComments.setEnabled(false);
         menu.add(saveComments);
         menu.addSeparator();
+        for (int i = firstEditItem; i < menu.getMenuComponentCount(); i++) {
+          var item = menu.getMenuComponent(i);
+          editActions.add(item);
+          item.setVisible(workspaceFile != null);
+        }
       }
       if (data.isFlowGraphView() && getDiff().isFunctionDiff()) {
-        menu.add(
-            GuiUtils.buildMenuItem(
-                "Save View As...",
-                'A',
-                KeyEvent.VK_S,
-                Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()
-                    | java.awt.event.InputEvent.SHIFT_DOWN_MASK,
-                event -> saveViewAs()));
+        menu.add(GuiUtils.buildMenuItem("Save View As...", 'A', event -> saveViewAs()));
         menu.addSeparator();
       }
       menu.add(GuiUtils.buildMenuItem("Close View", 'C', new CloseViewAction(this)));
@@ -256,6 +266,10 @@ public final class SwingGraphTab extends GraphViewTab {
       menus.add(searchMenu);
       views.mount(this, copyNodeText);
       menus.add(getWindowMenu());
+      // Let the Window menu's secondary-pane accelerator handle F10, not menu-bar focus.
+      menus
+          .getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+          .put(KeyStroke.getKeyStroke("F10"), "none");
       var window = workspace.getWindow();
       if (window != null) {
         menus.add(new HelpMenu(new TabPanelFunctions(window, workspace)));
@@ -399,7 +413,9 @@ public final class SwingGraphTab extends GraphViewTab {
   }
 
   void changeMatch(boolean add, Predicate<SwingGraphLayout> calculate) {
-    if (!ownsMatch()) {
+    if (workspaceFile == null
+        || !workspaceFile.equals(workspace.getWorkspaceFile())
+        || !ownsMatch()) {
       return;
     }
     var selected = views.selectedForMatching();
@@ -503,16 +519,63 @@ public final class SwingGraphTab extends GraphViewTab {
 
   void finishSaveAs(FunctionDiffSaveAs copy) throws IOException, SQLException {
     SwingGraphView.requireEdt();
-    if (getView() == null
+    var view = getView();
+    var target = workspace.getWorkspaceFile();
+    if (!(view instanceof FlowGraphViewData)
+        || target == null
         || !copy.isPreparedFor(pending)
         || (pending != null && !ownsMatch())
-        || (workspaceFile != null && !workspaceFile.equals(workspace.getWorkspaceFile()))) {
+        || (workspaceFile != null && !workspaceFile.equals(target))) {
       throw new IOException("The original view or workspace is no longer open.");
     }
-    copy.commit(workspace, (FlowGraphViewData) getView());
+    var flow = (FlowGraphViewData) view;
+    var comments = new EnumMap<ESide, FlowComments>(ESide.class);
+    if (workspaceFile == null) {
+      // A standalone function tab was loaded without access to this workspace's comments.
+      var metadata = getDiff().getDiffMetaData();
+      var primary = view.getAddress(ESide.PRIMARY);
+      var secondary = view.getAddress(ESide.SECONDARY);
+      try {
+        saveOnWorker(
+            "Loading workspace comments...",
+            () -> {
+              try (var db = new CommentsDatabase(target, true)) {
+                comments.put(
+                    ESide.PRIMARY,
+                    new FlowComments(db, metadata.getImageHash(ESide.PRIMARY), primary));
+                comments.put(
+                    ESide.SECONDARY,
+                    new FlowComments(db, metadata.getImageHash(ESide.SECONDARY), secondary));
+              }
+              return null;
+            });
+      } catch (InterruptedException failure) {
+        Thread.currentThread().interrupt();
+        throw new IOException("Loading workspace comments was interrupted.", failure);
+      } catch (ExecutionException failure) {
+        throw new IOException("Could not load workspace comments.", failure.getCause());
+      }
+      if (getView() != view
+          || !target.equals(workspace.getWorkspaceFile())
+          || !copy.isPreparedFor(pending)) {
+        throw new IOException("The original view or workspace is no longer open.");
+      }
+    }
+    copy.commit(workspace, flow);
     owner =
         getDiff().getMatches().getFunctionMatch(getView().getAddress(ESide.PRIMARY), ESide.PRIMARY);
     pending = null;
+    if (workspaceFile == null) {
+      workspaceFile = target;
+      editActions.forEach(item -> item.setVisible(true));
+      boolean changed = false;
+      for (var side : ESide.values()) {
+        changed |= comments.get(side).applyTo(flow.getRawGraph(side));
+      }
+      if (changed) {
+        views.refreshAllComments(owner);
+      }
+    }
     refreshSaveAction();
     TabPanelManager.refreshTab(this);
     var window = workspace.getWindow();
@@ -660,7 +723,7 @@ public final class SwingGraphTab extends GraphViewTab {
     Color color =
         CColorChooser.showDialog(
             this, "Color Nodes", Color.WHITE, recentColors.toArray(new Color[0]));
-    if (color != null) {
+    if (color != null && getView() != null) {
       recentColors.add(color);
       views.colorNodes(target, color);
     }
@@ -671,7 +734,7 @@ public final class SwingGraphTab extends GraphViewTab {
       criteria = new CriteriaDialog(workspace.getWindow(), views.selectionCriteria());
     }
     var predicate = criteria.requestSelection();
-    if (predicate != null) {
+    if (predicate != null && getView() != null) {
       views.selectByCriteria(predicate);
     }
   }
@@ -707,7 +770,9 @@ public final class SwingGraphTab extends GraphViewTab {
               var graph = views.view(role);
               try {
                 new PrintGraphPreviewDialog(
-                    workspace.getWindow(), graph.image(false), graph.image(true));
+                    workspace.getWindow(),
+                    graph.image(false),
+                    graph.hasViewport() ? graph.image(true) : null);
               } catch (IOException failure) {
                 CMessageBox.showError(workspace.getWindow(), failure.getMessage());
               }
@@ -728,25 +793,24 @@ public final class SwingGraphTab extends GraphViewTab {
     boolean secondary = hasGraph(EGraph.SECONDARY_GRAPH);
     dialog.setAvailableSides(primary, secondary);
     dialog.setVisible(true);
-    if (!dialog.isOkPressed()) {
+    if (!dialog.isOkPressed() || getView() == null) {
       return;
     }
     try {
-      var format = dialog.getImageFormat();
       boolean region = dialog.isCapturePart();
+      var images = new LinkedHashMap<Path, GraphImage>();
       if (primary) {
-        views
-            .view(EGraph.PRIMARY_GRAPH)
-            .export(dialog.getPrimaryImageFile().getPath(), format, region);
+        images.put(
+            dialog.getPrimaryImageFile().toPath(), views.view(EGraph.PRIMARY_GRAPH).image(region));
       }
       if (secondary) {
-        views
-            .view(EGraph.SECONDARY_GRAPH)
-            .export(dialog.getSecondaryImageFile().getPath(), format, region);
+        images.put(
+            dialog.getSecondaryImageFile().toPath(),
+            views.view(EGraph.SECONDARY_GRAPH).image(region));
       }
-      views
-          .view(EGraph.COMBINED_GRAPH)
-          .export(dialog.getCombinedImageFile().getPath(), format, region);
+      images.put(
+          dialog.getCombinedImageFile().toPath(), views.view(EGraph.COMBINED_GRAPH).image(region));
+      GraphImage.writeAll(images, dialog.getImageFormat());
     } catch (IOException failure) {
       CMessageBox.showError(
           workspace.getWindow(), "Couldn't export graph images: " + failure.getMessage());

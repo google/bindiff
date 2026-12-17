@@ -55,7 +55,7 @@ public class PrintGraphPreviewDialog extends BaseDialog {
     super(parent, "Print View");
     setDefaultCloseOperation(DISPOSE_ON_CLOSE);
     this.graph = java.util.Objects.requireNonNull(graph);
-    this.viewport = java.util.Objects.requireNonNull(viewport);
+    this.viewport = viewport;
     JButton setup = new JButton("Page Setup");
     JButton settings = new JButton("Options");
     JButton print = new JButton("Print");
@@ -86,7 +86,8 @@ public class PrintGraphPreviewDialog extends BaseDialog {
         });
     settings.addActionListener(
         e -> {
-          PrintGraphOptionsDialog dialog = new PrintGraphOptionsDialog(this, options);
+          PrintGraphOptionsDialog dialog =
+              new PrintGraphOptionsDialog(this, options, viewport != null);
           dialog.setVisible(true);
           if (dialog.result() != null) {
             options = dialog.result();
@@ -128,7 +129,7 @@ public class PrintGraphPreviewDialog extends BaseDialog {
   }
 
   private void print() {
-    GraphPrintable printable = new GraphPrintable(graph, viewport, options);
+    GraphPrintable printable = printable();
     PageFormat selectedFormat = (PageFormat) format.clone();
     int count = options.pageCount();
     job.setPageable(
@@ -204,6 +205,10 @@ public class PrintGraphPreviewDialog extends BaseDialog {
     progress.setVisible(true);
   }
 
+  private GraphPrintable printable() {
+    return new GraphPrintable(graph, viewport == null ? graph : viewport, options);
+  }
+
   private final class Preview extends JPanel {
     Preview() {
       setBackground(Color.DARK_GRAY);
@@ -225,7 +230,7 @@ public class PrintGraphPreviewDialog extends BaseDialog {
         g.scale(zoom, zoom);
         g.setColor(Color.WHITE);
         g.fill(new java.awt.geom.Rectangle2D.Double(0, 0, format.getWidth(), format.getHeight()));
-        new GraphPrintable(graph, viewport, options).print(g, format, page);
+        printable().print(g, format, page);
       } catch (PrinterException e) {
         g.setColor(Color.RED);
         g.drawString(e.getMessage(), 10, 20);

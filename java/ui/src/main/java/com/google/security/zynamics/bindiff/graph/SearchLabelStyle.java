@@ -55,17 +55,25 @@ final class SearchLabelStyle extends AbstractLabelStyle<IVisual> {
     private final StringJoiner text = new StringJoiner("\n");
 
     void add(ZyLineContent line) {
-      // Comment tokens can include the line ending. The display supplies its own row breaks.
+      // Keep search offsets and styled rows aligned, including embedded CR, LF and CRLF.
       String row = line.getText();
-      int end = row.length();
-      if (row.endsWith("\n")) {
-        end--;
+      var style = line.getStyledText();
+      int start = 0;
+      for (int i = 0; i < row.length(); i++) {
+        char c = row.charAt(i);
+        if (c == '\r' || c == '\n') {
+          text.add(row.substring(start, i));
+          rows.add(new AttributedString(style, start, i));
+          if (c == '\r' && i + 1 < row.length() && row.charAt(i + 1) == '\n') {
+            i++;
+          }
+          start = i + 1;
+        }
       }
-      if (end > 0 && row.charAt(end - 1) == '\r') {
-        end--;
+      if (start < row.length() || row.isEmpty()) {
+        text.add(row.substring(start));
+        rows.add(new AttributedString(style, start, row.length()));
       }
-      text.add(row.substring(0, end));
-      rows.add(new AttributedString(line.getStyledText(), 0, end));
     }
 
     String text() {
@@ -133,13 +141,13 @@ final class SearchLabelStyle extends AbstractLabelStyle<IVisual> {
 
   @Override
   protected IVisual createVisual(IRenderContext context, ILabel label) {
-    String[] lines = label.getText().lines().toArray(String[]::new);
     var styled =
         label.getTag() instanceof CodeLabel
             ? ((CodeLabel) label.getTag()).withHighlights(hits)
             : null;
+    String[] lines = styled == null ? label.getText().lines().toArray(String[]::new) : null;
     var marks = styled == null && !hits.isEmpty() ? marks(hits) : null;
-    var layouts = new TextLayout[lines.length];
+    var layouts = new TextLayout[styled == null ? lines.length : styled.length];
     var transform = createLayoutTransform(context, label.getLayout(), true);
     return (renderContext, graphics) -> {
       var g = (Graphics2D) graphics.create();
@@ -158,21 +166,22 @@ final class SearchLabelStyle extends AbstractLabelStyle<IVisual> {
         // Transformed device metrics can round the glyph advances differently at each zoom.
         // Untransformed contexts (including SVG) retain actual text rather than glyph outlines.
         boolean transformed = g.getFontRenderContext().isTransformed();
-        for (int i = 0; i < lines.length; i++) {
-          if (lines[i].isEmpty()) {
+        for (int i = 0; i < layouts.length; i++) {
+          var row = styled == null ? null : styled[i].getIterator();
+          if (row == null ? lines[i].isEmpty() : row.getEndIndex() == 0) {
             continue;
           }
           float baseline = i * LINE_HEIGHT + LINE.getAscent();
           if (transformed) {
             if (layouts[i] == null) {
               layouts[i] =
-                  styled == null
+                  row == null
                       ? new TextLayout(lines[i], Fonts.NORMAL_FONT, METRICS)
-                      : new TextLayout(styled[i].getIterator(), METRICS);
+                      : new TextLayout(row, METRICS);
             }
             layouts[i].draw(g, 0, baseline);
-          } else if (styled != null) {
-            g.drawString(styled[i].getIterator(), 0, baseline);
+          } else if (row != null) {
+            g.drawString(row, 0, baseline);
           } else {
             g.drawString(lines[i], 0, baseline);
           }

@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import javax.imageio.ImageIO;
 import org.junit.Assume;
 import org.junit.Rule;
@@ -94,6 +95,31 @@ public final class GraphImageWriteTest {
         assertThrows(
             UncheckedIOException.class, () -> image.write(target.toString(), ImageFormat.PNG)));
     assertArrayEquals(original, Files.readAllBytes(target));
+    assertEntries(1);
+  }
+
+  @Test
+  public void failedSecondPaintPreservesAllDestinationsAndRemovesTemporaries() throws IOException {
+    Path first = root().resolve("first.png");
+    Path second = root().resolve("second.png");
+    byte[] original = {1, 2, 3};
+    Files.write(first, original);
+    var failure = new UncheckedIOException(new IOException("controlled paint failure"));
+    var images = new LinkedHashMap<Path, GraphImage>();
+    images.put(first, new GraphImage(new Dimension(4, 3), graphics -> {}));
+    images.put(
+        second,
+        new GraphImage(
+            new Dimension(4, 3),
+            graphics -> {
+              throw failure;
+            }));
+
+    assertSame(
+        failure,
+        assertThrows(
+            UncheckedIOException.class, () -> GraphImage.writeAll(images, ImageFormat.PNG)));
+    assertArrayEquals(original, Files.readAllBytes(first));
     assertEntries(1);
   }
 

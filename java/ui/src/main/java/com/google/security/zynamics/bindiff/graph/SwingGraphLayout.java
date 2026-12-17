@@ -153,7 +153,9 @@ final class SwingGraphLayout implements ICancelableCommand {
       case ORTHOGONAL:
         var orthogonal = new OrthogonalLayout();
         orthogonal.setLayoutOrientation(orientation(settings.getOrthogonalLayoutOrientation()));
-        orthogonal.setGridSpacing(Math.toIntExact(settings.getMinimumOrthogonalNodeDistance()));
+        // Older saved settings may leave the grid at zero, which Swing 4 rejects.
+        orthogonal.setGridSpacing(
+            Math.max(1, Math.toIntExact(settings.getMinimumOrthogonalNodeDistance())));
         if (settings.getOrthogonalLayoutStyle() == EOrthogonalLayoutStyle.TREE) {
           orthogonal.setTreeSubstructureStyle(TreeSubstructureStyle.ASPECT_RATIO);
         }

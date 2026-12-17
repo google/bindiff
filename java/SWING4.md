@@ -49,7 +49,7 @@ in its offline environment. The local checks do not verify this setup.
 
 Require Gradle's `BUILD SUCCESSFUL` and check the
 [UI tests](ui/src/test/java/com/google/security/zynamics/bindiff/graph/SwingGraphViewsTest.java)
-in `java/ui/build/reports/tests/test/index.html`. Expect 98 test methods and
+in `java/ui/build/reports/tests/test/index.html`. Expect 103 test methods and
 no failures. GraphImageWriteTest's symbolic link case requires permission to
 create a link. If the OS denies it, rerun that suite on a filesystem with
 link support. Investigate any other skip. Stop on any SDK or licensing error.
@@ -243,9 +243,14 @@ The offscreen checks exercise:
   `gradle -p java :ui:test --tests '*SwingGraphViewsTest.*Layout*' --tests '*SwingGraphViewsTest.graphPanes*'`.
 - Whole graph versus viewport for PNG, JPEG, GIF, SVG and printable pages;
   output dimensions, clipping, destination validation and failure cleanup.
-  Each export is written to a sibling temporary file before replacement.
-  Symbolic links are rejected. An existing hard link to the old image must
-  retain its contents. Atomic replacement depends on filesystem support.
+  Each image in an export is encoded to a sibling temporary file before
+  any destination is replaced. A paint or encoding failure should leave
+  existing files intact. Final moves are per file, not a transaction across
+  files. Symbolic links are rejected. An existing hard link to the old image
+  must retain its contents. Atomic replacement depends on filesystem support.
+  Collapse a pane and check that whole-graph printing remains available.
+  Without a usable viewport, printing should offer only Graph and a View
+  export should fail before writing any image.
   Whole-graph exports round the left and top down and the right and bottom
   up before adding a 15-pixel margin on each side. A viewport crop keeps
   the inner canvas size and the current pan and zoom.
@@ -270,6 +275,8 @@ export to SVG and check that instructions and comments remain text.
 With Automatic Layout enabled, add a long comment on one side and confirm
 both panes leave room for the wider block. With it off, manual positions
 should stay unchanged.
+Check a stored comment containing CR, LF and CRLF with literal and regex
+search. Display line breaks must not rewrite the saved text.
 
 ## Save a function view
 
@@ -282,6 +289,9 @@ the workspace: save pending edits separately with **Save Comments** or on
 close. Even without pending edits, a loaded view must reject a snapshot
 with changed pairings, including when the stored totals are unchanged.
 Check the new tab title and icon, then reopen the workspace.
+For a standalone function view opened before a workspace, load the workspace
+when prompted by Save View As. Existing comments should appear, and editing
+should be available without reopening the tab.
 
 The offscreen tests use temporary SQLite workspaces and synthetic protobuf
 exports. The [function loader](ui/src/main/java/com/google/security/zynamics/bindiff/project/diff/FunctionDiffViewLoader.java)
@@ -311,7 +321,10 @@ disabled, editing should not request a layout.
 function view needs a destination first. **Save View As** writes the edits
 to the copy only. Comments have separate workspace storage. After a match
 save succeeds, a failed comment save leaves the comments pending for retry.
-Closing without saving discards pending changes.
+Closing without saving discards pending changes. With unsaved edits in
+a standalone tab, cancel the exit prompt and verify that the app and edits
+remain open. Repeat after a failed save. On a disposable copy, discard the
+edits and check that the workspace remains unchanged on disk.
 
 Run the focused offscreen cases with:
 

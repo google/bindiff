@@ -336,24 +336,34 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   }
 
   void refreshComments(RawCombinedBasicBlock block, FunctionMatchData match) {
+    refreshComments(match, pair -> pair == block);
+  }
+
+  void refreshAllComments(FunctionMatchData match) {
+    refreshComments(match, pair -> true);
+  }
+
+  private void refreshComments(FunctionMatchData match, Predicate<RawCombinedBasicBlock> changed) {
     SwingGraphView.requireEdt();
     finishAnimation();
-    var pair = view(EGraph.COMBINED_GRAPH).node(block);
-    var before = pair.getLayout().toRectD();
-    // Rebuild both labels: comment lines on one side affect alignment on the other.
-    installCodeLabels(block, side -> blockLabel((FlowGraphViewData) viewData, match, block, side));
+    boolean resized = false;
+    for (var node : nodes) {
+      var block = (RawCombinedBasicBlock) node.getCombinedNode();
+      if (changed.test(block)) {
+        var pair = view(EGraph.COMBINED_GRAPH).node(block);
+        var before = pair.getLayout().toRectD();
+        // A comment on either side can change the alignment and size of both labels.
+        installCodeLabels(
+            block, side -> blockLabel((FlowGraphViewData) viewData, match, block, side));
+        sizeNode(node);
+        resized |= !before.equals(pair.getLayout().toRectD());
+      }
+    }
     invalidateSearch();
     if (history != null) {
       history.labelsChanged();
     }
-    for (var node : nodes) {
-      if (node.getCombinedNode() == block) {
-        sizeNode(node);
-        break;
-      }
-    }
-    // Both side panes use the larger label, even when only the opposite comment changed.
-    if (settings != null && !before.equals(pair.getLayout().toRectD())) {
+    if (settings != null && resized) {
       relayout(DISPLAYED);
     }
   }

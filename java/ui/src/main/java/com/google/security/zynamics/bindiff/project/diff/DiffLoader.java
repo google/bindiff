@@ -65,32 +65,46 @@ public class DiffLoader implements ICommand {
     this.diffs = checkNotNull(diffs);
   }
 
-  /** Overlay workspace comments on a newly loaded graph before creating its views. */
-  public static void loadComments(CommentsDatabase database, String imageHash, RawFlowGraph graph)
-      throws SQLException {
-    var blocks = database.readBasicblockComments(imageHash, graph.getAddress());
-    var notes = database.readInstructionComments(imageHash, graph.getAddress());
-    if (blocks.isEmpty() && notes.isEmpty()) {
-      return;
+  /** Read on the loader thread, then apply to the graph on its owning thread. */
+  public static final class FlowComments {
+    private final Map<IAddress, String> blocks;
+    private final Map<Pair<IAddress, ECommentPlacement>, String> notes;
+
+    public FlowComments(CommentsDatabase database, String imageHash, IAddress address)
+        throws SQLException {
+      blocks = database.readBasicblockComments(imageHash, address);
+      notes = database.readInstructionComments(imageHash, address);
     }
-    for (var block : graph) {
-      String text = blocks.get(block.getAddress());
-      if (text != null) {
-        block.setComment(text);
-        block.markCommentSaved();
+
+    public boolean applyTo(RawFlowGraph graph) {
+      if (blocks.isEmpty() && notes.isEmpty()) {
+        return false;
       }
-      if (!notes.isEmpty()) {
-        for (var instruction : block) {
-          for (var placement : ECommentPlacement.values()) {
-            String note = notes.get(Pair.make(instruction.getAddress(), placement));
-            if (note != null) {
-              instruction.setComment(note, placement);
+      for (var block : graph) {
+        String text = blocks.get(block.getAddress());
+        if (text != null) {
+          block.setComment(text);
+          block.markCommentSaved();
+        }
+        if (!notes.isEmpty()) {
+          for (var instruction : block) {
+            for (var placement : ECommentPlacement.values()) {
+              String note = notes.get(Pair.make(instruction.getAddress(), placement));
+              if (note != null) {
+                instruction.setComment(note, placement);
+              }
             }
+            instruction.getComments().forEach(RawInstructionComment::markSaved);
           }
-          instruction.getComments().forEach(RawInstructionComment::markSaved);
         }
       }
+      return true;
     }
+  }
+
+  public static void loadComments(CommentsDatabase database, String imageHash, RawFlowGraph graph)
+      throws SQLException {
+    new FlowComments(database, imageHash, graph.getAddress()).applyTo(graph);
   }
 
   public static RawFlowGraph loadRawFlowGraph(
