@@ -125,20 +125,40 @@ cmake -S . -B build/out -G Ninja -DCMAKE_BUILD_TYPE=Release \
 
 ### Java GUI and yFiles
 
-The Java GUI uses yFiles for Java Swing Complete. Set `YFILES_SWING_JAR`
-to the absolute path of your authorized local Swing library. If your SDK
-needs a separate classpath directory for licensing, set
+Building the Java GUI requires the commercial third-party graph
+visualisation library [yFiles](https://www.yworks.com/products/yfiles) for graph
+display and layout. Use yFiles for Java Swing Complete, not the older 2.x SDK.
+
+To build, use Gradle 8.14.3 and a desktop JDK (tested on JDK 23 targeting
+Java 11). Refer to Gradle's
+[installation guide](https://docs.gradle.org/8.14.3/userguide/installation.html)
+for instructions on how to install.
+
+Set `YFILES_SWING_JAR` to the absolute path of your licensed Swing library.
+If the SDK requires a separate classpath directory for licensing, set
 `YFILES_SWING_RESOURCES` to that directory. Keep both outside the checkout.
 
-From the repository root, with Gradle 8.14.3 and a desktop JDK (tested on
-JDK 23 targeting Java 11):
+Windows (Command Prompt):
+
+```bat
+set "YFILES_SWING_JAR=C:\path\to\yfiles-for-java-swing-complete-4.0.0.1.jar"
+```
+
+Linux or macOS:
+
+```sh
+export YFILES_SWING_JAR=/path/to/yfiles-for-java-swing-complete-4.0.0.1.jar
+```
+
+Then invoke Gradle from the repository root to build and run the GUI:
 
 ```sh
 gradle -p java clean build
 gradle -p java :ui:run
 ```
 
-The migration is in progress. See [Swing build and verification](java/SWING4.md)
+The development JAR does not bundle the commercial library.
+See [Swing build and verification](java/SWING4.md)
 for the tested SDK version, local checks, release inputs and remaining UI gaps.
 
 ## Further reading / Similar tools

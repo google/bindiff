@@ -15,6 +15,7 @@ package com.google.security.zynamics.bindiff.graph;
 import com.google.common.collect.Sets;
 import com.google.common.graph.Traverser;
 import com.google.security.zynamics.bindiff.enums.EGraph;
+import com.google.security.zynamics.bindiff.resources.Fonts;
 import com.yworks.yfiles.geometry.PointD;
 import com.yworks.yfiles.graph.GraphItemTypes;
 import com.yworks.yfiles.graph.IEdge;
@@ -30,17 +31,27 @@ import com.yworks.yfiles.view.input.IEventRecognizer;
 import com.yworks.yfiles.view.input.IInputModeContext;
 import com.yworks.yfiles.view.input.IPositionHandler;
 import com.yworks.yfiles.view.input.MoveInputMode;
+import com.yworks.yfiles.view.input.TextAreaPlacementPolicy;
+import com.yworks.yfiles.view.input.TextEditorInputMode;
+import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javax.swing.AbstractAction;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 
 /** BinDiff selection gestures on the displayed graph. */
 final class SwingGraphInputMode extends GraphViewerInputMode {
   private Function<INode, IPositionHandler> nodeDrag;
+  private Consumer<PointD> edgeNavigation;
+
+  void onEdgeNavigation(Consumer<PointD> navigation) {
+    edgeNavigation = navigation;
+  }
 
   SwingGraphInputMode() {
     // A Ctrl-drag extends the node selection; dragging the background pans.
@@ -67,7 +78,10 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
     move.setPriority(getMoveViewportInputMode().getPriority() - 1);
     var start = move.getBeginRecognizer();
     move.setBeginRecognizer(
-        e -> start.isRecognized(e) && !IEventRecognizer.CTRL_IS_DOWN.isRecognized(e));
+        e ->
+            start.isRecognized(e)
+                && !IEventRecognizer.CTRL_IS_DOWN.isRecognized(e)
+                && !IEventRecognizer.ALT_IS_DOWN.isRecognized(e));
     move.setHitTestable((context, location) -> nodeAt(location) != null);
     move.addQueryPositionHandlerListener(
         event -> {
@@ -95,6 +109,7 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
   }
 
   void bindKeyboard(SwingGraphViews views, EGraph role, Consumer<String> copy) {
+    bindTextSelection(copy);
     // The keyboard input mode is installed only on the graph, not the tab's text fields.
     bind(Command.MOVE_LEFT, () -> views.pan(role, -1, 0));
     bind(Command.MOVE_RIGHT, () -> views.pan(role, 1, 0));
@@ -128,6 +143,74 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
     keyboard.addKeyBinding(KeyStroke.getKeyStroke(KeyEvent.VK_ADD, 0), zoomIn);
     keyboard.addKeyBinding(KeyStroke.getKeyStroke(KeyEvent.VK_MINUS, 0), zoomOut);
     keyboard.addKeyBinding(KeyStroke.getKeyStroke(KeyEvent.VK_SUBTRACT, 0), zoomOut);
+  }
+
+  // Labels remain read-only. Use the viewer's own positioning and keyboard handling.
+  private void bindTextSelection(Consumer<String> copy) {
+    var area =
+        new JTextArea() {
+          @Override
+          public void copy() {
+            var text = getSelectedText();
+            if (text != null && !text.isEmpty()) {
+              copy.accept(text);
+            }
+          }
+        };
+    area.setEditable(false);
+    // This overlay only exports the selected text through copy(); never accept drops or paste.
+    area.setTransferHandler(null);
+    area.getInputMap()
+        .put(
+            KeyStroke.getKeyStroke(KeyEvent.VK_INSERT, InputEvent.CTRL_DOWN_MASK),
+            javax.swing.text.DefaultEditorKit.copyAction);
+    area.setFont(Fonts.NORMAL_FONT);
+    var editor = new TextEditorInputMode(area);
+    editor.setAutoStartEditingEnabled(false);
+    editor.setSelectingContentEnabled(false);
+    editor.setTextAreaPlacementPolicy(TextAreaPlacementPolicy.MOVE_TEXT_AREA);
+    editor.setAnchor(PointD.ORIGIN);
+    add(editor);
+    area.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "closeSelection");
+    area.getActionMap()
+        .put(
+            "closeSelection",
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(ActionEvent event) {
+                editor.cancel();
+              }
+            });
+    getClickInputMode()
+        .addClickedListener(
+            event -> {
+              var buttons = event.getPointerButtons();
+              if (!buttons.equals(PointerButtons.MOUSE_MIDDLE)
+                  && !(buttons.equals(PointerButtons.MOUSE_LEFT)
+                      && event.getModifiers().contains(ModifierKeys.ALT))) {
+                return;
+              }
+              var location = event.getLocation();
+              var node = nodeAt(location);
+              if (node == null) {
+                return;
+              }
+              for (var label : node.getLabels()) {
+                var box = label.getLayout().getBounds();
+                if (!SwingGraphView.isExpansionCount(label) && box.contains(location, 0)) {
+                  event.setHandled(true);
+                  editor.setLocation(box.getTopLeft());
+                  area.setText(label.getText());
+                  editor.setEditing(true);
+                  area.setCaretPosition(
+                      SearchLabelStyle.caretAt(
+                          label.getText(),
+                          location.getX() - box.getX(),
+                          location.getY() - box.getY()));
+                  return;
+                }
+              }
+            });
   }
 
   private void bind(Command command, Runnable action) {
@@ -171,8 +254,12 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
             (sourceDistance > targetDistance ? edge.getSourceNode() : edge.getTargetNode())
                 .getLayout()
                 .getCenter();
-        var canvas = args.getContext().getCanvasComponent();
-        canvas.zoomTo(canvas.getZoom(), center);
+        if (edgeNavigation == null) {
+          var canvas = args.getContext().getCanvasComponent();
+          canvas.zoomTo(canvas.getZoom(), center);
+        } else {
+          edgeNavigation.accept(center);
+        }
       }
       args.setHandled(true);
       return;

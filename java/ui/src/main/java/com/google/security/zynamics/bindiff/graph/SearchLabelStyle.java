@@ -12,13 +12,19 @@
 
 package com.google.security.zynamics.bindiff.graph;
 
+import com.google.security.zynamics.bindiff.enums.EMatchState;
+import com.google.security.zynamics.bindiff.graph.nodes.CombinedViewNode;
 import com.google.security.zynamics.bindiff.graph.searchers.SearchResult;
 import com.google.security.zynamics.bindiff.resources.Colors;
 import com.google.security.zynamics.bindiff.resources.Fonts;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.ZyLineContent;
+import com.yworks.yfiles.geometry.RectD;
 import com.yworks.yfiles.geometry.SizeD;
 import com.yworks.yfiles.graph.ILabel;
+import com.yworks.yfiles.graph.INode;
 import com.yworks.yfiles.graph.styles.AbstractLabelStyle;
+import com.yworks.yfiles.view.ICanvasContext;
 import com.yworks.yfiles.view.IRenderContext;
 import com.yworks.yfiles.view.IVisual;
 import java.awt.Color;
@@ -31,6 +37,7 @@ import java.awt.font.TextAttribute;
 import java.awt.font.TextLayout;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
 import java.text.AttributedString;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +54,26 @@ final class SearchLabelStyle extends AbstractLabelStyle<IVisual> {
   SearchLabelStyle(List<SearchResult> hits) {
     super(IVisual.class);
     this.hits = List.copyOf(hits);
+  }
+
+  // The selection overlay is positioned in world units, even on a scaled canvas.
+  static int caretAt(String text, double x, double y) {
+    int start = 0;
+    for (int row = (int) (y / LINE_HEIGHT); row > 0; row--) {
+      int end = text.indexOf('\n', start);
+      if (end < 0) {
+        break;
+      }
+      start = end + 1;
+    }
+    int end = text.indexOf('\n', start);
+    var line = text.substring(start, end < 0 ? text.length() : end);
+    return line.isEmpty()
+        ? start
+        : start
+            + new TextLayout(line, Fonts.NORMAL_FONT, METRICS)
+                .hitTestChar((float) x, 0)
+                .getInsertionIndex();
   }
 
   /** Shared by the single and combined labels, without retaining the editor's model objects. */
@@ -80,8 +107,26 @@ final class SearchLabelStyle extends AbstractLabelStyle<IVisual> {
       return text.toString();
     }
 
-    AttributedString[] withHighlights(List<SearchResult> hits) {
+    AttributedString[] withHighlights(List<SearchResult> hits, boolean selected) {
       var styled = rows.toArray(AttributedString[]::new);
+      if (selected) {
+        for (int i = 0; i < styled.length; i++) {
+          var row = styled[i].getIterator();
+          for (int start = row.getBeginIndex(); start < row.getEndIndex(); ) {
+            row.setIndex(start);
+            int end = row.getRunLimit(TextAttribute.BACKGROUND);
+            var color = row.getAttribute(TextAttribute.BACKGROUND);
+            if (Colors.PRIMARY_BASE.equals(color) || Colors.SECONDARY_BASE.equals(color)) {
+              if (styled[i] == rows.get(i)) {
+                styled[i] = new AttributedString(row);
+              }
+              styled[i].addAttribute(
+                  TextAttribute.BACKGROUND, ((Color) color).darker(), start, end);
+            }
+            start = end;
+          }
+        }
+      }
       for (var hit : hits) {
         int line = hit.getLine();
         if (styled[line] == rows.get(line)) {
@@ -116,6 +161,25 @@ final class SearchLabelStyle extends AbstractLabelStyle<IVisual> {
     return path;
   }
 
+  private static boolean isCombinedSecondary(ILabel label) {
+    if (!(label.getOwner() instanceof INode)) {
+      return false;
+    }
+    var node = (INode) label.getOwner();
+    return node.getTag() instanceof CombinedViewNode
+        && node.getLabels().size() >= 2
+        && node.getLabels().getItem(1) == label
+        && ((CombinedViewNode) node.getTag()).getMatchState() == EMatchState.MATCHED;
+  }
+
+  // Include the divider for clipping, without changing the label's text or hit geometry.
+  @Override
+  protected RectD getBounds(ICanvasContext context, ILabel label) {
+    return isCombinedSecondary(label)
+        ? ((INode) label.getOwner()).getLayout().toRectD()
+        : super.getBounds(context, label);
+  }
+
   @Override
   protected SizeD getPreferredSize(ILabel label) {
     if (label.getTag() instanceof CodeLabel) {
@@ -140,18 +204,33 @@ final class SearchLabelStyle extends AbstractLabelStyle<IVisual> {
   }
 
   @Override
+  protected boolean isVisible(ICanvasContext context, RectD clip, ILabel label) {
+    return context.getZoom() >= .3 && super.isVisible(context, clip, label);
+  }
+
+  @Override
   protected IVisual createVisual(IRenderContext context, ILabel label) {
+    var raw = ((INode) label.getOwner()).getTag();
     var styled =
         label.getTag() instanceof CodeLabel
-            ? ((CodeLabel) label.getTag()).withHighlights(hits)
+            ? ((CodeLabel) label.getTag())
+                .withHighlights(hits, raw instanceof IViewNode && ((IViewNode<?>) raw).isSelected())
             : null;
     String[] lines = styled == null ? label.getText().lines().toArray(String[]::new) : null;
     var marks = styled == null && !hits.isEmpty() ? marks(hits) : null;
     var layouts = new TextLayout[styled == null ? lines.length : styled.length];
     var transform = createLayoutTransform(context, label.getLayout(), true);
+    boolean separator = isCombinedSecondary(label);
     return (renderContext, graphics) -> {
       var g = (Graphics2D) graphics.create();
       try {
+        if (separator) {
+          var box = ((INode) label.getOwner()).getLayout();
+          g.setColor(Color.BLACK);
+          g.fill(
+              new Rectangle2D.Double(
+                  box.getCenter().getX() - 2, box.getY() + 1, 2, box.getHeight() - 2));
+        }
         g.transform(transform);
         if (marks != null) {
           g.setPaint(Colors.SEARCH_HIGHLIGHT_COLOR);

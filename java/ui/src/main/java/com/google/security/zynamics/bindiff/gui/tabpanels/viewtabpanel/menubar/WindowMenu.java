@@ -26,6 +26,7 @@ import javax.swing.JMenuItem;
 public final class WindowMenu extends JMenu {
   private final JMenuItem primary;
   private final JMenuItem secondary;
+  private final JMenuItem reset;
   private final boolean bothSides;
 
   public WindowMenu(
@@ -72,19 +73,24 @@ public final class WindowMenu extends JMenu {
               }
             }));
     addSeparator();
-    add(
-        GuiUtils.buildMenuItem(
-            "Reset Window Layout",
-            'R',
-            KeyEvent.VK_F12,
-            0,
-            e -> {
-              if (combined.isVisible()) {
-                combined.resetDefaultPerspective();
-              } else {
-                normal.resetDefaultPerspective();
-              }
-            }));
+    reset =
+        add(
+            GuiUtils.buildMenuItem(
+                "Reset Window Layout",
+                'R',
+                KeyEvent.VK_F12,
+                0,
+                e -> {
+                  if (combined.isVisible()) {
+                    combined.resetDefaultPerspective();
+                  } else {
+                    normal.resetDefaultPerspective();
+                  }
+                }));
+  }
+
+  public void resetLayout() {
+    reset.doClick(0);
   }
 
   public void setCombinedView(boolean combined) {

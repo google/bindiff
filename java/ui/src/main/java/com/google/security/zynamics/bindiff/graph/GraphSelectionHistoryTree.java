@@ -59,6 +59,7 @@ final class GraphSelectionHistoryTree extends JTree {
   private final boolean calls;
   private final List<GraphSidebarNode> nodes;
   private final BiConsumer<JPopupMenu, GraphSidebarNode> nodeMenu;
+  private final Runnable deselectGroup;
   private Consumer<String> copy;
   private BitSet selected = new BitSet();
   private BitSet hidden;
@@ -69,12 +70,14 @@ final class GraphSelectionHistoryTree extends JTree {
       boolean calls,
       List<GraphSidebarNode> nodes,
       BiConsumer<JPopupMenu, GraphSidebarNode> nodeMenu,
-      Consumer<GraphSidebarNode> toggle) {
+      Consumer<GraphSidebarNode> toggle,
+      Runnable deselectGroup) {
     super((DefaultTreeModel) null);
     this.role = role;
     this.calls = calls;
     this.nodes = nodes;
     this.nodeMenu = nodeMenu;
+    this.deselectGroup = deselectGroup;
     setModel(snapshots);
     setRootVisible(false);
     setShowsRootHandles(true);
@@ -155,6 +158,25 @@ final class GraphSelectionHistoryTree extends JTree {
             showPopup(event);
           }
         });
+  }
+
+  @Override
+  protected void processMouseEvent(MouseEvent event) {
+    // Compare before the tree UI restores a newly clicked snapshot.
+    if (event.getID() == MouseEvent.MOUSE_PRESSED
+        && event.getClickCount() == 1
+        && SwingUtilities.isLeftMouseButton(event)
+        && !selected.isEmpty()) {
+      var path = getPathForLocation(event.getX(), event.getY());
+      if (path != null
+          && path.getLastPathComponent() instanceof Snapshot
+          && selected.equals(((Snapshot) path.getLastPathComponent()).members)) {
+        deselectGroup.run();
+        event.consume();
+        return;
+      }
+    }
+    super.processMouseEvent(event);
   }
 
   void onCopy(Consumer<String> copy) {

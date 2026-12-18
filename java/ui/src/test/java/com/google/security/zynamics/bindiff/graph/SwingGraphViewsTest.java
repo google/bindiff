@@ -32,6 +32,7 @@ import com.google.security.zynamics.bindiff.enums.EGraphLayout;
 import com.google.security.zynamics.bindiff.enums.EGraphSynchronization;
 import com.google.security.zynamics.bindiff.enums.EInstructionHighlighting;
 import com.google.security.zynamics.bindiff.enums.EJumpType;
+import com.google.security.zynamics.bindiff.enums.ELayoutOrientation;
 import com.google.security.zynamics.bindiff.enums.EMatchState;
 import com.google.security.zynamics.bindiff.enums.EMatchType;
 import com.google.security.zynamics.bindiff.enums.EMouseAction;
@@ -79,6 +80,7 @@ import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.S
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.ZoomToSelectedAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphPanelLayout;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphViewToolbar;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.SuperGraphPanel;
 import com.google.security.zynamics.bindiff.io.CommentsWriter;
 import com.google.security.zynamics.bindiff.io.matches.DiffRequestMessage;
 import com.google.security.zynamics.bindiff.project.Workspace;
@@ -102,6 +104,7 @@ import com.google.security.zynamics.bindiff.project.matches.InstructionMatchData
 import com.google.security.zynamics.bindiff.project.matches.MatchData;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCall;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCallGraph;
+import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedCall;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedCallGraph;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedFunction;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
@@ -117,12 +120,14 @@ import com.google.security.zynamics.bindiff.project.userview.CallGraphViewData;
 import com.google.security.zynamics.bindiff.project.userview.FlowGraphViewData;
 import com.google.security.zynamics.bindiff.project.userview.ViewData;
 import com.google.security.zynamics.bindiff.resources.Colors;
+import com.google.security.zynamics.bindiff.resources.Fonts;
 import com.google.security.zynamics.bindiff.types.Matches;
 import com.google.security.zynamics.bindiff.utils.ResourceUtils;
 import com.google.security.zynamics.zylib.disassembly.CAddress;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Pair;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.ECommentPlacement;
+import com.google.security.zynamics.zylib.gui.zygraph.realizers.ZyLineContent;
 import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.ImageFormat;
 import com.yworks.yfiles.geometry.PointD;
 import com.yworks.yfiles.geometry.RectD;
@@ -156,6 +161,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseWheelEvent;
 import java.awt.image.BufferedImage;
 import java.awt.image.MultiResolutionImage;
 import java.io.File;
@@ -788,6 +794,29 @@ public final class SwingGraphViewsTest {
                   List.of(from, to), List.of(one, both, other, recursive), primary, secondary);
           try (var views = new SwingGraphViews(model, node -> "Block")) {
             var combined = views.view(COMBINED_GRAPH);
+            var firstHandle = combined.edge(one);
+            var sibling = combined.edge(both);
+            var visible = combined.canvas.getGraph();
+            one.addBend(87, 31);
+            for (int cycle = 0; cycle < 3; cycle++) {
+              one.setVisible(false);
+              check(
+                  !visible.contains(firstHandle) && visible.contains(sibling),
+                  "filter only the requested parallel edge");
+              one.getBends().get(0).setX(90 + cycle);
+              one.setVisible(true);
+              check(
+                  visible.contains(firstHandle)
+                      && combined.edge(one) == firstHandle
+                      && combined.edge(both) == sibling
+                      && visible.getEdges().size() == 4
+                      && route(firstHandle).get(1).getX() == 90 + cycle,
+                  "restore correct edge and bend");
+            }
+            from.setVisible(false);
+            check(visible.getEdges().size() == 0, "filter incident and recursive jumps together");
+            from.setVisible(true);
+            check(visible.getEdges().size() == 4, "restore incident and recursive jumps together");
             combined.hover(combined.node(from));
             other.setColor(Color.PINK);
             for (var edge : model.getEdges()) {
@@ -1086,6 +1115,9 @@ public final class SwingGraphViewsTest {
                   Double.isFinite(bounds.getWidth()) && Double.isFinite(bounds.getHeight()),
                   "finite content with bends");
               var plain = render(view, true);
+              mouseMove(view, location);
+              check(view.hoveredItem() == item, "bend hover resolves to its own edge");
+              mouseMove(view, new PointD(45, 130));
               check(
                   isColor(plain.getRGB(x, y), Color.WHITE)
                       && isColor(plain.getRGB(x + 5, y), Color.BLACK),
@@ -1191,6 +1223,22 @@ public final class SwingGraphViewsTest {
             first.canvas.getViewport().contains(first.graphBounds(), 0.001)
                 && second.canvas.getViewport().contains(second.graphBounds(), 0.001),
             "visible graph " + layout);
+      }
+      // A shared fit can span negative coordinates and exceed the default content area.
+      var left = first.canvas.getGraph();
+      var right = second.canvas.getGraph();
+      left.setNodeLayout(left.getNodes().getItem(0), new RectD(-590, -95, 90, 45));
+      right.setNodeLayout(right.getNodes().getItem(0), new RectD(820, 125, 90, 45));
+      for (var pane : List.of(first, second)) {
+        pane.overview.setSize(170, 182);
+        pane.overview.doLayout();
+      }
+      views.fit(PRIMARY_GRAPH);
+      for (var pane : List.of(first, second)) {
+        check(
+            pane.canvas.getContentBounds().contains(pane.graphBounds(), 0.001)
+                && pane.overview.getViewport().contains(pane.graphBounds(), 0.001),
+            "side overview clips fitted nodes: " + pane.overview.getViewport());
       }
       settings.setGraphSyncMode(EGraphSynchronization.ASYNC);
       var peer = first.canvas.getViewport();
@@ -1570,6 +1618,18 @@ public final class SwingGraphViewsTest {
 
   private static void dragLeft(
       SwingGraphView view, int x, int y, int dx, int dy, int modifiers, Runnable beforeRelease) {
+    drag(view, x, y, dx, dy, modifiers, MouseEvent.BUTTON1, beforeRelease);
+  }
+
+  private static void drag(
+      SwingGraphView view,
+      int x,
+      int y,
+      int dx,
+      int dy,
+      int modifiers,
+      int button,
+      Runnable beforeRelease) {
     var surface = inputSurface(view, x, y);
     var start = SwingUtilities.convertPoint(view.canvas, x, y, surface);
     // Let the viewer establish the gesture's starting position before the press.
@@ -1592,14 +1652,14 @@ public final class SwingGraphViewsTest {
               surface,
               id,
               when + step * 20,
-              modifiers | (release ? 0 : InputEvent.BUTTON1_DOWN_MASK),
+              modifiers | (release ? 0 : InputEvent.getMaskForButton(button)),
               start.x + deltaX,
               start.y + deltaY,
               x + deltaX,
               y + deltaY,
               drag ? 0 : 1,
               false,
-              drag ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1));
+              drag ? MouseEvent.NOBUTTON : button));
     }
   }
 
@@ -1623,6 +1683,10 @@ public final class SwingGraphViewsTest {
               view.canvas.setViewPoint(new PointD(0, 0));
             }
             views.setSynchronized(true);
+            drag(a, 280, 180, 90, 60, 0, MouseEvent.BUTTON3, () -> {});
+            check(
+                sameCenter(PointD.ORIGIN, a.canvas.getViewPoint()),
+                "right drag is not a background pan");
             dragLeft(a, 280, 180, 90, 60, 0);
             var expected = new PointD(-60, -40);
             check(
@@ -1669,6 +1733,10 @@ public final class SwingGraphViewsTest {
             b.setSelected(true);
             var start = pane.canvas.worldToViewCoordinates(pane.node(a).getLayout().getCenter());
             var camera = pane.canvas.getViewPoint();
+            dragLeft(
+                pane, (int) start.getX(), (int) start.getY(), 80, 40, InputEvent.ALT_DOWN_MASK);
+            check(a.getX() == 100 && a.getY() == 100, "Alt-left must not move a node");
+            pane.canvas.setViewPoint(camera);
             dragLeft(pane, (int) start.getX(), (int) start.getY(), 80, 40, 0);
             check(
                 a.getX() == 140 && a.getY() == 120,
@@ -1687,6 +1755,15 @@ public final class SwingGraphViewsTest {
                 peer.getX() == 80 && right.getNodes().get(1).getX() == 260,
                 "linked peer preserves prior offset");
             check(camera.equals(pane.canvas.getViewPoint()), "linked drag does not pan");
+            start = pane.canvas.worldToViewCoordinates(pane.node(a).getLayout().getCenter());
+            dragLeft(pane, (int) start.getX(), (int) start.getY(), 340, 0, 0);
+            check(camera.equals(pane.canvas.getViewPoint()), "growing content must not pan");
+            for (var role : List.of(PRIMARY_GRAPH, SECONDARY_GRAPH)) {
+              var side = views.view(role);
+              check(
+                  side.canvas.getContentBounds().contains(side.graphBounds(), 0.001),
+                  "overview covers linked drag " + role);
+            }
           }
         });
   }
@@ -1778,8 +1855,9 @@ public final class SwingGraphViewsTest {
             var edge = combined.edge(model.getEdges().get(0));
             check(
                 SwingGraphView.toolTip(edge, .1).split("right").length == 3
-                    && SwingGraphView.toolTip(edge, .2) == null,
-                "edge preview contains both endpoints");
+                    && SwingGraphView.toolTip(edge, 1).split("right").length == 3
+                    && SwingGraphView.toolTip(edge, 1).contains("&lt;a&gt;&amp;"),
+                "edge preview contains both endpoints at low and normal zoom");
           }
         });
   }
@@ -1821,6 +1899,8 @@ public final class SwingGraphViewsTest {
             first.setVisible(false);
             dragLeft(pane, 50, 50, 220, 160, InputEvent.CTRL_DOWN_MASK);
             check(!first.isSelected() && second.isSelected(), "hidden node stays out of marquee");
+            mouseClick(pane, new PointD(550, 300), MouseEvent.BUTTON1, 1, 0);
+            check(!second.isSelected(), "plain background click clears the selection");
           }
         });
   }
@@ -2706,6 +2786,84 @@ public final class SwingGraphViewsTest {
   }
 
   @Test
+  public void horizontalCombinedRoutesSeparateMatchedAndOneSidedCalls() throws Exception {
+    runOnEdt(
+        () -> {
+          var first = new RawCombinedFunction(function(1, PRIMARY), function(1, SECONDARY));
+          var last = new RawCombinedFunction(function(2, PRIMARY), function(2, SECONDARY));
+          var lone = new RawCombinedFunction(function(3, PRIMARY), null);
+          var edges = new ArrayList<RawCombinedCall>();
+          for (var side : ESide.values()) {
+            var edge =
+                new RawCall(first.getRawNode(side), last.getRawNode(side), new CAddress(3), side);
+            edges.add(
+                new RawCombinedCall(
+                    first, last, side == PRIMARY ? edge : null, side == SECONDARY ? edge : null));
+          }
+          edges.add(
+              new RawCombinedCall(
+                  first,
+                  last,
+                  new RawCall(
+                      first.getRawNode(PRIMARY),
+                      last.getRawNode(PRIMARY),
+                      new CAddress(4),
+                      PRIMARY),
+                  new RawCall(
+                      first.getRawNode(SECONDARY),
+                      last.getRawNode(SECONDARY),
+                      new CAddress(4),
+                      SECONDARY)));
+          edges.add(
+              new RawCombinedCall(
+                  first,
+                  lone,
+                  new RawCall(
+                      first.getRawNode(PRIMARY),
+                      lone.getRawNode(PRIMARY),
+                      new CAddress(5),
+                      PRIMARY),
+                  null));
+          var graph = new RawCombinedCallGraph(List.of(first, last, lone), edges);
+          try (var views = new SwingGraphViews(graph, node -> node.getAddress().toHexString())) {
+            var settings = SwingSettingsTest.settings();
+            settings.setGraphSyncMode(EGraphSynchronization.SYNC);
+            settings.getLayoutSettings().setDefaultGraphLayout(EGraphLayout.HIERARCHICAL);
+            settings.getLayoutSettings().setHierarchicOrientation(ELayoutOrientation.HORIZONTAL);
+            views.bind(settings);
+            views.layout(COMBINED_GRAPH);
+            var combined = views.view(COMBINED_GRAPH);
+            int[] expectedSource = {1, -1, 0, 1};
+            int[] expectedTarget = {1, -1, 0, 0};
+            for (int i = 0; i < edges.size(); i++) {
+              var edge = combined.edge(edges.get(i));
+              var a = edge.getSourceNode().getLayout();
+              var b = edge.getTargetNode().getLayout();
+              double source =
+                  (edge.getSourcePort().getLocation().getY() - a.getCenter().getY())
+                      / a.getHeight();
+              double target =
+                  (edge.getTargetPort().getLocation().getY() - b.getCenter().getY())
+                      / b.getHeight();
+              check(
+                  Math.abs(source - expectedSource[i] / 3.0) < 1.0 / 6,
+                  "source region for edge " + i + ": " + source);
+              check(
+                  Math.abs(target - expectedTarget[i] / 3.0) < .0001,
+                  "target region for edge " + i + ": " + target);
+            }
+            check(
+                !combined
+                    .edge(edges.get(0))
+                    .getSourcePort()
+                    .getLocation()
+                    .equals(combined.edge(edges.get(3)).getSourcePort().getLocation()),
+                "parallel ports are distinct");
+          }
+        });
+  }
+
+  @Test
   public void initialLayoutMatchesSynchronousRoutes() throws Exception {
     for (var sync : EGraphSynchronization.values()) {
       for (var type : EGraphLayout.values()) {
@@ -2845,7 +3003,10 @@ public final class SwingGraphViewsTest {
                   settings.setDefaultGraphLayout(type);
                   var layout =
                       new SwingGraphLayout(
-                          panes, targets, SwingGraphLayout.create(settings, linked));
+                          panes,
+                          targets,
+                          SwingGraphLayout.create(settings, linked),
+                          linked ? combined : null);
                   layout.execute();
                   var motion = views.applyLayout(PRIMARY_GRAPH, layout, views == instant ? 0 : 5);
                   check(!layout.commit(), "layout result reused");
@@ -2922,6 +3083,49 @@ public final class SwingGraphViewsTest {
               }
             });
       }
+    }
+  }
+
+  @Test
+  public void cameraNavigationKeepsUnequalPanesLinkedAndStopsOnInputOrClose() throws Exception {
+    for (var sync : EGraphSynchronization.values()) {
+      var views = layoutFixture(sync, EGraphLayout.HIERARCHICAL);
+      runOnEdt(
+          () -> {
+            try (views) {
+              var left = views.view(PRIMARY_GRAPH);
+              var right = views.view(SECONDARY_GRAPH);
+              left.canvas.setSize(611, 300);
+              right.canvas.setSize(407, 260);
+              arrange(left.canvas);
+              arrange(right.canvas);
+              var from = new PointD(-15.25, 80.5);
+              var to = new PointD(230.75, 321.5);
+              views.navigate(PRIMARY_GRAPH, from, 1, 0);
+              var previous = right.canvas.getViewport();
+              var motion = views.navigate(PRIMARY_GRAPH, to, 2, 5);
+              motion.advance(.5);
+              check(Math.abs(left.canvas.getZoom() - 1.5) < .001, "navigation intermediate zoom");
+              if (sync == EGraphSynchronization.SYNC) {
+                check(
+                    left.canvas.getCenter().distanceTo(right.canvas.getCenter()) < .001,
+                    "navigation mirrors the center, not the pane origin");
+              } else {
+                check(previous.equals(right.canvas.getViewport()), "independent navigation");
+              }
+              motion.advance(1);
+              check(left.canvas.getCenter().distanceTo(to) < .001, "exact destination");
+              var interrupted = views.navigate(PRIMARY_GRAPH, from, 1, 4);
+              interrupted.advance(.25);
+              wheel(left, 0);
+              var actual = left.canvas.getViewport();
+              interrupted.advance(1);
+              check(actual.equals(left.canvas.getViewport()), "wheel cancels stale camera motion");
+              var closing = views.navigate(PRIMARY_GRAPH, to, 1.25, 4);
+              views.close();
+              closing.advance(1);
+            }
+          });
     }
   }
 
@@ -3149,6 +3353,96 @@ public final class SwingGraphViewsTest {
         });
   }
 
+  private static JButton toolbarButton(JToolBar bar, String tip) {
+    return controls(bar, JButton.class).stream()
+        .filter(button -> tip.equals(button.getToolTipText()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("Missing toolbar button: " + tip));
+  }
+
+  @Test
+  public void debugPreviewTracksOnlyTheCurrentSharedGraph() throws Exception {
+    runOnEdt(
+        () -> {
+          try (var first = SwingGraphViews.forCalls(callsWithUnmatchedPeer());
+              var second = SwingGraphViews.forCalls(callsWithUnmatchedPeer())) {
+            var panel = new SuperGraphPanel();
+            panel.setSize(640, 480);
+            arrange(panel);
+            var preview = (com.yworks.yfiles.view.GraphComponent) panel.getComponent(0);
+            for (var views : List.of(first, second)) {
+              var shared = views.view(SUPER_GRAPH).canvas;
+              var before = shared.getViewport();
+              panel.showGraph(shared.getGraph());
+              check(
+                  preview.getGraph() == shared.getGraph() && preview.getInputMode() == null,
+                  "inspect the shared graph without graph input");
+              preview.setZoom(1.75);
+              check(
+                  shared.getViewport().equals(before) && shared.getParent() == null,
+                  "inspection must not move or reparent the layout canvas");
+            }
+            panel.detach();
+            check(
+                preview.getGraph().getNodes().size() == 0
+                    && second.view(SUPER_GRAPH).canvas.getGraph().getNodes().size() == 2,
+                "closing the preview releases the graph without clearing it");
+          }
+        });
+  }
+
+  @Test
+  public void graphToolbarCommandsFollowTheLoadedTab() throws Exception {
+    runOnEdt(
+        () -> {
+          var tab =
+              new SwingGraphTab(new Workspace(), callsWithUnmatchedPeer(), null, (a, b) -> {});
+          try {
+            var toolbar = (JToolBar) tab.getComponent(0);
+            for (var tip :
+                List.of(
+                    "Reset Window Layout",
+                    "Select Ancestors",
+                    "Select Successors",
+                    "Select by Criteria",
+                    "Invert Selection",
+                    "Search Settings")) {
+              check(toolbarButton(toolbar, tip).getIcon() != null, "toolbar icon: " + tip);
+            }
+            var modes = menu(tab, "Mode");
+            for (String name :
+                List.of(
+                    "Automatic Layout",
+                    "Proximity Browsing",
+                    "Proximity Freeze-Mode",
+                    "Synchronize Graphs")) {
+              var item = menuItem(modes, name);
+              var button = toolbarButton(toolbar, name);
+              boolean before = item.isSelected();
+              if (name.equals("Proximity Freeze-Mode") && !button.isEnabled()) {
+                menuItem(modes, "Proximity Browsing").doClick(0);
+              }
+              check(button.getSelectedIcon().getIconWidth() > 0, "active icon: " + name);
+              button.doClick(0);
+              check(
+                  before != item.isSelected() && button.isSelected() != before, "toolbar: " + name);
+              item.doClick(0);
+              check(before == item.isSelected() && button.isSelected() == before, "menu: " + name);
+            }
+            var results = toolbarButton(toolbar, "Search Results");
+            var clear = toolbarButton(toolbar, "Clear Search Results");
+            check(!results.isEnabled() && !clear.isEnabled(), "empty toolbar search");
+            var field = searchEditor(tab, 0);
+            enter(field, "A1", 0);
+            check(results.isEnabled() && clear.isEnabled(), "toolbar results available");
+            clear.doClick(0);
+            check(field.getText().isEmpty() && !results.isEnabled(), "cleared from toolbar");
+          } finally {
+            tab.dispose();
+          }
+        });
+  }
+
   @Test
   public void graphModesInLoadedTab() throws Exception {
     runOnEdt(
@@ -3290,6 +3584,55 @@ public final class SwingGraphViewsTest {
     return label.getIcon();
   }
 
+  private static void clickHistoryRow(JTree tree, int index) {
+    var row = tree.getRowBounds(index);
+    for (int id :
+        new int[] {MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED}) {
+      tree.dispatchEvent(
+          new MouseEvent(
+              tree, id, 1, 0, row.x + 5, row.y + row.height / 2, 1, false, MouseEvent.BUTTON1));
+    }
+  }
+
+  @Test
+  public void sameTurnSelectionChangesFlushOnceBeforeCopyAndClose() throws Exception {
+    var data = callsWithUnmatchedPeer();
+    runOnEdt(
+        () -> {
+          var tab = new SwingGraphTab(new Workspace(), data, null, (a, b) -> {});
+          var views = tab.getController();
+          var pane = views.view(COMBINED_GRAPH);
+          var matching =
+              data.getCombinedRawGraph().getCombinedFunction(new CAddress(1), new CAddress(1));
+          var lone = data.getCombinedRawGraph().getCombinedFunction(null, new CAddress(9));
+          try {
+            menuItem(menu(tab, "Mode"), "Combined View Mode").doClick(0);
+            var history = combinedHistory(tab);
+            int before = history.getRowCount();
+            var selection = pane.canvas.getSelection();
+            selection.add(pane.node(matching));
+            selection.add(pane.node(lone));
+            selection.remove(pane.node(matching));
+            var text = views.selectedText(SECONDARY_GRAPH);
+            check(
+                text.contains("Longer B9") && !text.contains("Longer B1"),
+                "copy flushes the last batch");
+            check(history.getRowCount() == before + 1, "one history entry per batch");
+            views.undoSelection();
+            check(selection.isEmpty(), "one undo clears the batch");
+            selection.add(pane.node(matching));
+          } finally {
+            tab.dispose();
+          }
+          check(pane.canvas.getGraph().getNodes().size() == 0, "close clears a pending selection");
+        });
+    runOnEdt(
+        () ->
+            check(
+                !data.getDiff().getViewManager().containsView(null, null),
+                "deferred callbacks cannot reopen a disposed tab"));
+  }
+
   @Test
   public void historyMemberClickPreservesRedoAndSnapshot() throws Exception {
     runOnEdt(
@@ -3316,27 +3659,17 @@ public final class SwingGraphViewsTest {
                 tree.getModel().getChildCount(snapshot.getLastPathComponent()) == 0,
                 "unopened snapshots do not allocate child rows");
             tree.setSize(500, 400);
+            clickHistoryRow(tree, 1);
+            check(!matched.isSelected() && !other.isSelected(), "active group toggles off");
+            check(tree.getRowCount() == 3, "clearing a group preserves the redo branch");
+            clickHistoryRow(tree, 1);
+            check(matched.isSelected() && !other.isSelected(), "same group can be restored");
             tree.expandPath(snapshot);
             var row = tree.getRowBounds(2);
             check(
                 row != null && tree.getPathForRow(2).getParentPath().equals(snapshot),
                 "visible row under single-member snapshot");
-            for (int id :
-                new int[] {
-                  MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED
-                }) {
-              tree.dispatchEvent(
-                  new MouseEvent(
-                      tree,
-                      id,
-                      1,
-                      0,
-                      row.x + 5,
-                      row.y + row.height / 2,
-                      1,
-                      false,
-                      MouseEvent.BUTTON1));
-            }
+            clickHistoryRow(tree, 2);
             check(
                 !matched.isSelected()
                     && !matched.getRawNode(PRIMARY).isSelected()
@@ -3494,6 +3827,9 @@ public final class SwingGraphViewsTest {
                     ((JPanel) sidebar(flowTab, COMBINED_GRAPH).getTopComponent()).getComponent(0);
             var header = nodeHeader(tree);
             var popup = header.getComponentPopupMenu();
+            check(
+                header.isOpaque() && Colors.FUNCTION_TYPE_NORMAL.equals(header.getBackground()),
+                "one-sided flow header keeps the available function type");
             check(
                 menuNames(popup)
                     .equals(
@@ -3780,12 +4116,19 @@ public final class SwingGraphViewsTest {
             MouseEvent.BUTTON3));
   }
 
+  private static <T> Color rowBackground(JList<T> list, int row, boolean selected) {
+    return list.getCellRenderer()
+        .getListCellRendererComponent(list, list.getModel().getElementAt(row), row, selected, false)
+        .getBackground();
+  }
+
   @Test
   public void sortAndNarrowSidebarResults() throws Exception {
     runOnEdt(
         () -> {
           var a = function(1, PRIMARY);
-          var b = function(12, SECONDARY);
+          var b =
+              new RawFunction(new CAddress(12), "Longer B12", EFunctionType.IMPORTED, SECONDARY);
           var c =
               new RawFunction(new CAddress(0x100000000L), "Large", EFunctionType.NORMAL, PRIMARY);
           var d = function(3, SECONDARY);
@@ -3816,6 +4159,15 @@ public final class SwingGraphViewsTest {
             var tree = selection.nodes(COMBINED_GRAPH, data, text -> {});
             var list = (JList<?>) tree.getViewport().getView();
             var canvas = views.view(COMBINED_GRAPH);
+            check(
+                rowBackground(list, 2, false).equals(Colors.TABLE_CELL_CHANGED_BACKGROUND),
+                "combined row distinguishes mismatched function types");
+            check(
+                rowBackground(list, 2, true).equals(list.getSelectionBackground()),
+                "selection stays legible on a mixed row");
+            check(
+                rowBackground(list, 0, false).equals(Colors.FUNCTION_TYPE_NORMAL),
+                "reused renderer clears previous type color");
             var highlighted =
                 (java.util.function.BooleanSupplier)
                     () ->
@@ -4584,6 +4936,215 @@ public final class SwingGraphViewsTest {
     view.canvas.executeCommand(command);
   }
 
+  private static void wheel(SwingGraphView pane, int modifiers) {
+    var surface = inputSurface(pane, 100, 80);
+    surface.dispatchEvent(
+        new MouseWheelEvent(
+            surface,
+            MouseEvent.MOUSE_WHEEL,
+            System.currentTimeMillis(),
+            modifiers,
+            100,
+            80,
+            100,
+            80,
+            0,
+            false,
+            MouseWheelEvent.WHEEL_UNIT_SCROLL,
+            1,
+            -1));
+  }
+
+  @Test
+  public void graphWheelModifiersRespectModeAndSelection() throws Exception {
+    runOnEdt(
+        () -> {
+          var settings = SwingSettingsTest.settings();
+          var data = callsWithUnmatchedPeer();
+          try (var views = SwingGraphViews.forCalls(data)) {
+            views.bind(settings);
+            views.setSynchronized(false);
+            var pane = views.view(PRIMARY_GRAPH);
+            var canvas = pane.canvas;
+            canvas.setSize(600, 400);
+            arrange(canvas);
+            canvas.setNoFocusMouseWheelRecognizer(
+                com.yworks.yfiles.view.input.IEventRecognizer.ALWAYS);
+            canvas.setContentBounds(new RectD(-3000, -3000, 6000, 6000));
+            var wheelEvents = new ArrayList<Double>();
+            canvas.addWheelListener(event -> wheelEvents.add(event.getWheelDeltaY()));
+            var target = pane.node(data.getRawGraph(PRIMARY).getFunction(new CAddress(1)));
+            canvas.getSelection().add(target);
+            for (var mode : List.of(EMouseAction.ZOOM, EMouseAction.SCROLL)) {
+              settings.getMouseSettings().setMouseWheelAction(mode);
+              int zoom = mode == EMouseAction.ZOOM ? 0 : InputEvent.CTRL_DOWN_MASK;
+              int scroll = zoom ^ InputEvent.CTRL_DOWN_MASK;
+              canvas.zoomTo(1, new PointD(300, 200));
+              var initial = canvas.getCenter();
+              wheel(pane, scroll);
+              check(!wheelEvents.isEmpty(), "wheel reached graph component");
+              var vertical = canvas.getCenter();
+              check(
+                  canvas.getZoom() == 1
+                      && vertical.getY() < initial.getY()
+                      && vertical.getX() == initial.getX(),
+                  "vertical wheel scroll: "
+                      + mode
+                      + " scale="
+                      + canvas.getZoom()
+                      + " "
+                      + initial
+                      + " -> "
+                      + vertical);
+              wheel(pane, scroll | InputEvent.ALT_DOWN_MASK);
+              var horizontal = canvas.getCenter();
+              check(
+                  canvas.getZoom() == 1
+                      && horizontal.getX() < vertical.getX()
+                      && horizontal.getY() == vertical.getY(),
+                  "Alt-wheel scroll: " + mode);
+              var cursor = new PointD(100, 80);
+              var anchor = canvas.viewToWorldCoordinates(cursor);
+              wheel(pane, zoom);
+              var scale = canvas.getZoom();
+              check(scale > 1, "wheel zoom: " + mode);
+              check(
+                  sameCenter(anchor, canvas.viewToWorldCoordinates(cursor)),
+                  "ordinary wheel zoom keeps pointer anchored: " + mode);
+              wheel(pane, zoom | InputEvent.SHIFT_DOWN_MASK);
+              check(
+                  canvas.getZoom() > scale
+                      && sameCenter(canvas.getCenter(), target.getLayout().getCenter()),
+                  "Shift-wheel centers selection: " + mode);
+              canvas.setZoom(3);
+              wheel(pane, zoom);
+              check(canvas.getZoom() == 3, "wheel and keyboard share the zoom limit");
+            }
+          }
+        });
+  }
+
+  @Test
+  public void selectTextInsideEitherLabelWithoutChangingTheGraph() throws Exception {
+    check(SearchLabelStyle.caretAt("ab\n\ncd", 50, 0) == 2, "line ends before newline");
+    check(SearchLabelStyle.caretAt("ab\n\ncd", 0, 1000) == 4, "last line after a blank row");
+    var copies = new ArrayList<String>();
+    var fixture = callsWithUnmatchedPeer();
+    var tab =
+        ViewTabPanelInitializer.onEdt(
+            () -> new SwingGraphTab(new Workspace(), fixture, null, (a, b) -> {}, copies::add));
+    try {
+      runOnEdt(
+          () -> {
+            var root = new javax.swing.JRootPane();
+            root.setContentPane(tab);
+            root.setSize(1250, 700);
+            menuItem(menu(tab, "Mode"), "Combined View Mode").doClick(0);
+            arrange(root);
+          });
+      for (int column : List.of(1, 0)) {
+        var pane = ViewTabPanelInitializer.onEdt(() -> tab.getController().view(COMBINED_GRAPH));
+        var label =
+            ViewTabPanelInitializer.onEdt(
+                () -> {
+                  var data = (CallGraphViewData) tab.getView();
+                  var pair =
+                      data.getCombinedRawGraph()
+                          .getCombinedFunction(new CAddress(1), new CAddress(1));
+                  pair.setX(40);
+                  pair.setY(50);
+                  pane.canvas.setZoom(1.25);
+                  pane.canvas.setViewPoint(PointD.ORIGIN);
+                  return pane.node(pair).getLabels().getItem(column);
+                });
+        runOnEdt(
+            () ->
+                mouseClick(
+                    pane,
+                    label.getLayout().getBounds().getCenter(),
+                    column == 0 ? MouseEvent.BUTTON1 : MouseEvent.BUTTON2,
+                    1,
+                    column == 0 ? InputEvent.ALT_DOWN_MASK : 0));
+        runOnEdt(
+            () -> {
+              var input = (SwingGraphInputMode) pane.canvas.getInputMode();
+              var mode =
+                  input.getSortedModes().stream()
+                      .filter(com.yworks.yfiles.view.input.TextEditorInputMode.class::isInstance)
+                      .map(com.yworks.yfiles.view.input.TextEditorInputMode.class::cast)
+                      .findFirst()
+                      .orElseThrow();
+              var editor = mode.getTextArea();
+              paintCanvas(pane.canvas);
+              check(
+                  mode.isEditing() && editor.isVisible() && editor.getParent() != null,
+                  "live text selection: "
+                      + column
+                      + " active="
+                      + mode.isEditing()
+                      + " parent="
+                      + editor.getParent());
+              check(
+                  !editor.isEditable() && editor.getText().equals(label.getText()),
+                  "only the requested column can be selected");
+              check(editor.getCaretPosition() > 0, "caret starts near the clicked text");
+              editor.setCaretPosition(1);
+              var shiftRight =
+                  KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, InputEvent.SHIFT_DOWN_MASK);
+              var extend = editor.getActionMap().get(editor.getInputMap().get(shiftRight));
+              for (int i = 0; i < 4; i++) {
+                extend.actionPerformed(new java.awt.event.ActionEvent(editor, 0, "extend"));
+              }
+              check(
+                  label.getText().substring(1, 5).equals(editor.getSelectedText()),
+                  "keyboard range");
+              int mask = java.awt.Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+              var key = KeyStroke.getKeyStroke(KeyEvent.VK_C, mask);
+              var copy = editor.getActionMap().get(editor.getInputMap().get(key));
+              check(
+                  SwingUtilities.notifyAction(
+                      copy,
+                      key,
+                      new KeyEvent(editor, KeyEvent.KEY_PRESSED, 1L, mask, KeyEvent.VK_C, 'C'),
+                      editor,
+                      key.getModifiers()),
+                  "copy shortcut is bound");
+              check(
+                  copies.get(copies.size() - 1).equals(label.getText().substring(1, 5)),
+                  "copy selected range only");
+              var all = KeyStroke.getKeyStroke(KeyEvent.VK_A, mask);
+              editor
+                  .getActionMap()
+                  .get(editor.getInputMap().get(all))
+                  .actionPerformed(new java.awt.event.ActionEvent(editor, 0, "select-all"));
+              check(
+                  label.getText().equals(editor.getSelectedText()),
+                  "select all only the active label");
+              var insert = KeyStroke.getKeyStroke(KeyEvent.VK_INSERT, InputEvent.CTRL_DOWN_MASK);
+              editor
+                  .getActionMap()
+                  .get(editor.getInputMap().get(insert))
+                  .actionPerformed(new java.awt.event.ActionEvent(editor, 0, "copy"));
+              check(
+                  copies.get(copies.size() - 1).equals(label.getText()),
+                  "Ctrl+Insert copies the active label");
+              check(editor.getTransferHandler() == null, "no drag/drop or paste into graph labels");
+              var escape = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
+              editor
+                  .getActionMap()
+                  .get(editor.getInputMap().get(escape))
+                  .actionPerformed(new java.awt.event.ActionEvent(editor, 0, "escape"));
+              check(!mode.isEditing(), "Escape dismisses the text selection");
+              check(
+                  pane.canvas.getSelection().getNodes().isEmpty() && !tab.hasChanged(),
+                  "inspection never edits the graph");
+            });
+      }
+    } finally {
+      runOnEdt(tab::dispose);
+    }
+  }
+
   @Test
   public void graphKeyboardNavigation() throws Exception {
     runOnEdt(
@@ -4809,6 +5370,34 @@ public final class SwingGraphViewsTest {
             canvas.doLayout();
             canvas.setViewPoint(PointD.ORIGIN);
             var before = render(pane, true);
+            int divider = (int) box.getCenter().getX() - 1;
+            check(
+                before.getRGB(divider, (int) box.getY() + 3) == Color.BLACK.getRGB()
+                    && before.getRGB(divider, (int) box.getMaxY() - 3) == Color.BLACK.getRGB(),
+                "combined divider spans unequal labels");
+            var full = render(pane, false);
+            canvas.setZoom(.25);
+            canvas.setViewPoint(PointD.ORIGIN);
+            var zoomed = render(pane, true);
+            check(
+                zoomed.getRGB(divider / 4, (int) box.getCenter().getY() / 4)
+                    != Color.BLACK.getRGB(),
+                "small labels are hidden in the viewport");
+            var atLowZoom = render(pane, false);
+            check(
+                Arrays.equals(
+                    full.getRGB(0, 0, full.getWidth(), full.getHeight(), null, 0, full.getWidth()),
+                    atLowZoom.getRGB(
+                        0,
+                        0,
+                        atLowZoom.getWidth(),
+                        atLowZoom.getHeight(),
+                        null,
+                        0,
+                        atLowZoom.getWidth())),
+                "full export remains detailed regardless of viewport scale");
+            canvas.setZoom(1);
+            canvas.setViewPoint(PointD.ORIGIN);
             check(views.findText("bbb", false, false), "secondary search");
             canvas.setViewPoint(PointD.ORIGIN);
             var result = render(pane, true);
@@ -5865,6 +6454,58 @@ public final class SwingGraphViewsTest {
   }
 
   @Test
+  public void selectionDarkensOnlyInstructionTintsAndRetainsSearchHits() throws Exception {
+    runOnEdt(
+        () -> {
+          var raw = function(1, PRIMARY);
+          var pair = new RawCombinedFunction(raw, null);
+          var line = new ZyLineContent("mark   rest", Fonts.NORMAL_FONT, null);
+          line.setBackgroundColor(0, line.getText().length(), Colors.PRIMARY_BASE);
+          var code = new SearchLabelStyle.CodeLabel();
+          code.add(line);
+          try (var pane =
+              SwingGraphView.side(PRIMARY, List.of(raw), List.of(), node -> code.text())) {
+            var item = pane.node(raw);
+            pane.setCodeLabel(item, 0, code);
+            var before = render(pane, false);
+            int width = before.getWidth();
+            int height = before.getHeight();
+            int[] original = before.getRGB(0, 0, width, height, null, 0, width);
+            check(
+                Arrays.stream(original).anyMatch(c -> c == Colors.PRIMARY_BASE.getRGB()),
+                "original instruction");
+            raw.setSelected(true);
+            var hits = new ArrayList<SearchResult>();
+            SearchResult.collect(
+                hits,
+                pair,
+                PRIMARY,
+                code.text(),
+                java.util.regex.Pattern.compile("mark").matcher(""));
+            pane.highlightText(raw, 0, new SearchLabelStyle(hits));
+            var selected = render(pane, false);
+            int[] marked = selected.getRGB(0, 0, width, height, null, 0, width);
+            int darker = Colors.PRIMARY_BASE.darker().getRGB();
+            check(
+                Arrays.stream(marked).filter(c -> c == darker).count() > 30,
+                "selected instruction tint");
+            check(
+                Arrays.stream(marked)
+                        .filter(c -> c == Colors.SEARCH_HIGHLIGHT_COLOR.getRGB())
+                        .count()
+                    > 30,
+                "search above tint");
+            raw.setSelected(false);
+            pane.clearSearch();
+            var restored = render(pane, false);
+            check(
+                Arrays.equals(original, restored.getRGB(0, 0, width, height, null, 0, width)),
+                "restored tint");
+          }
+        });
+  }
+
+  @Test
   public void flowLabelsRetainInstructionColorsAcrossSearchAndEdits() throws Exception {
     runOnEdt(
         () -> {
@@ -6628,6 +7269,12 @@ public final class SwingGraphViewsTest {
             editPair(tab, true);
             checkFlowShape(tab, 2, 1);
 
+            for (var role : List.of(PRIMARY_GRAPH, SECONDARY_GRAPH, COMBINED_GRAPH)) {
+              var side = views.view(role);
+              check(
+                  side.canvas.getContentBounds().contains(side.graphBounds(), 0.001),
+                  "overview covers replacement " + role);
+            }
             var sync = menuItem(modes, "Synchronize Graphs");
             var flow = (FlowGraphViewData) tab.getView();
             var left = flow.getRawGraph(PRIMARY).getBasicBlock(new CAddress(1));
@@ -6764,6 +7411,59 @@ public final class SwingGraphViewsTest {
       runOnEdt(() -> tab.closeView(false));
     }
     checkPairOnDisk(source, 2, 2, false);
+  }
+
+  @Test
+  public void unlinkedMatchEditsRequireBothSidesAndIgnoreUnrelatedSelections() throws Exception {
+    var workspace = commentWorkspace();
+    var tab = loadEditingTab(workspace, savedFunction(workspace));
+    try {
+      runOnEdt(
+          () -> {
+            var modes = menu(tab, "Mode");
+            menuItem(modes, "Normal View Mode").doClick(0);
+            var sync = menuItem(modes, "Synchronize Graphs");
+            if (sync.isSelected()) {
+              sync.doClick(0);
+            }
+            selectBlock(tab, PRIMARY, 1);
+          });
+      runOnEdt(
+          () -> {
+            var remove = menuItem(menu(tab, "View"), "Delete Basic Block Matches");
+            check(!remove.isEnabled(), "one selected side cannot delete a matched pair");
+            tab.changeMatch(
+                false,
+                layout -> {
+                  throw new AssertionError("unexpected layout");
+                });
+            check(!tab.hasChanged(), "rejected edit leaves the workspace clean");
+            selectBlock(tab, SECONDARY, 11);
+          });
+      runOnEdt(
+          () -> {
+            editPair(tab, false);
+            checkFlowShape(tab, 3, 2);
+            selectBlock(tab, PRIMARY, 2);
+            selectBlock(tab, SECONDARY, 12);
+          });
+      runOnEdt(
+          () -> {
+            check(
+                menuItem(menu(tab, "View"), "Delete Basic Block Matches").isEnabled(),
+                "the unrelated matched pair remains removable");
+            editPair(tab, true);
+            checkFlowShape(tab, 2, 1);
+            check(
+                tab.pendingMatches()
+                        .getBasicBlockMatch(new CAddress(2), PRIMARY)
+                        .getSizeOfMatchedInstructions()
+                    == 1,
+                "unrelated pair is unchanged");
+          });
+    } finally {
+      runOnEdt(() -> tab.closeView(false));
+    }
   }
 
   @Test
@@ -6968,6 +7668,9 @@ public final class SwingGraphViewsTest {
           () -> {
             var data = (FlowGraphViewData) tab.getView();
             var before = data.getRawGraph(PRIMARY).getBasicBlock(address);
+            check(
+                Colors.JUMP_CONDITIONAL_TRUE.darker().equals(before.getBorderColor()),
+                "a loaded flow marks the entry block");
             var pane = tab.getController().view(PRIMARY_GRAPH);
             var popup = new JPopupMenu();
             check(pane.populateNodeMenu(popup, before), "popup for selected block");
@@ -6999,10 +7702,15 @@ public final class SwingGraphViewsTest {
             remove.doClick(0);
             checkFlowShape(tab, 3, 2);
             check(
-                history.getRowCount() == 1
+                history.getRowCount() == 2
                     && history.menuFor(first).getComponentCount() == 0
                     && history.menuFor(member).getComponentCount() == 0,
-                "old history paths detached on split");
+                "split keeps history but detaches old tree paths");
+            tab.getController().undoSelection();
+            check(tab.getController().selectedForMatching().isEmpty(), "undo across a split");
+            tab.getController().redoSelection();
+            check(
+                tab.getController().selectedForMatching().size() == 2, "redo selects both halves");
             var fresh = tab.getController().view(PRIMARY_GRAPH);
             check(
                 fresh.canvas.getZoom() == 1.25 && sameCenter(origin, fresh.canvas.getViewPoint()),
@@ -7019,6 +7727,11 @@ public final class SwingGraphViewsTest {
                 IllegalArgumentException.class,
                 () -> BlockMatchEdit.create(data, tab.pendingMatches(), oldSelection, false));
             editPair(tab, true);
+            tab.getController().undoSelection();
+            check(tab.getController().selectedForMatching().isEmpty(), "undo across a join");
+            tab.getController().redoSelection();
+            check(
+                tab.getController().selectedForMatching().size() == 1, "redo selects joined block");
             remove.doClick(0);
             checkFlowShape(tab, 2, 1);
             tab.editComments(

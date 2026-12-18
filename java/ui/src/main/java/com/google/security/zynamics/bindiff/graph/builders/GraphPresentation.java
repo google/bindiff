@@ -22,8 +22,11 @@ import com.google.security.zynamics.bindiff.project.matches.FunctionMatchData;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedCall;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedFunction;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
+import com.google.security.zynamics.bindiff.project.rawflowgraph.RawBasicBlock;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedBasicBlock;
+import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedFlowGraph;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedJump;
+import com.google.security.zynamics.bindiff.project.rawflowgraph.RawFlowGraph;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawJump;
 import com.google.security.zynamics.bindiff.resources.Colors;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
@@ -123,6 +126,63 @@ public final class GraphPresentation {
       block.setColor(color);
       block.getRawNode(ESide.PRIMARY).setColor(color);
       block.getRawNode(ESide.SECONDARY).setColor(color);
+    }
+  }
+
+  /** Recomputes flow borders from the current topology and block pairing. */
+  public static void colorizeFlowBorders(final RawCombinedFlowGraph<?, ?> graph) {
+    colorizeSingleFlowBorders(graph.getPrimaryFlowgraph());
+    colorizeSingleFlowBorders(graph.getSecondaryFlowgraph());
+    for (final RawCombinedBasicBlock block : graph.getNodes()) {
+      final RawBasicBlock primary = block.getRawNode(ESide.PRIMARY);
+      final RawBasicBlock secondary = block.getRawNode(ESide.SECONDARY);
+      Color border = Color.BLACK;
+      if (graph.nodeCount() == 1) {
+        border = Colors.MIXED_BASE_COLOR.darker();
+      } else if (primary != null && secondary != null) {
+        final boolean primaryEntry = primary.getAddress().equals(graph.getPrimaryAddress());
+        final boolean secondaryEntry = secondary.getAddress().equals(graph.getSecondaryAddress());
+        final boolean primaryExit = primary.getChildren().isEmpty();
+        final boolean secondaryExit = secondary.getChildren().isEmpty();
+        if (primaryExit || secondaryExit) {
+          border =
+              primaryExit && secondaryExit
+                  ? Colors.JUMP_CONDITIONAL_FALSE.darker()
+                  : Colors.MIXED_BASE_COLOR.darker();
+        } else if (primaryEntry || secondaryEntry) {
+          border =
+              primaryEntry && secondaryEntry
+                  ? Colors.JUMP_CONDITIONAL_TRUE.darker()
+                  : Colors.MIXED_BASE_COLOR.darker();
+        }
+      } else {
+        final RawBasicBlock side = primary != null ? primary : secondary;
+        final IAddress entry =
+            primary != null ? graph.getPrimaryAddress() : graph.getSecondaryAddress();
+        if (side.getChildren().isEmpty()) {
+          border = Colors.JUMP_CONDITIONAL_FALSE.darker();
+        } else if (side.getAddress().equals(entry)) {
+          border = Colors.JUMP_CONDITIONAL_TRUE.darker();
+        }
+      }
+      block.setBorderColor(border);
+    }
+  }
+
+  private static void colorizeSingleFlowBorders(final RawFlowGraph graph) {
+    if (graph == null) {
+      return;
+    }
+    for (final RawBasicBlock block : graph) {
+      Color border = Color.BLACK;
+      if (graph.nodeCount() == 1) {
+        border = Colors.MIXED_BASE_COLOR.darker();
+      } else if (block.getAddress().equals(graph.getAddress())) {
+        border = Colors.JUMP_CONDITIONAL_TRUE.darker();
+      } else if (block.getChildren().isEmpty()) {
+        border = Colors.JUMP_CONDITIONAL_FALSE.darker();
+      }
+      block.setBorderColor(border);
     }
   }
 

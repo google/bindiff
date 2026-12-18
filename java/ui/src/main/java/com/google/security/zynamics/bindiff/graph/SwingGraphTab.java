@@ -28,6 +28,7 @@ import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.GraphSetti
 import com.google.security.zynamics.bindiff.gui.dialogs.printing.PrintGraphPreviewDialog;
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelFunctions;
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
+import com.google.security.zynamics.bindiff.gui.tabpanels.menubar.DebugMenu;
 import com.google.security.zynamics.bindiff.gui.tabpanels.menubar.HelpMenu;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.FunctionDiffIcon;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
@@ -37,6 +38,7 @@ import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.menubar.G
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.menubar.ModesMenu;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.menubar.SearchMenu;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphViewToolbar;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.SuperGraphPanel;
 import com.google.security.zynamics.bindiff.io.CommentsWriter;
 import com.google.security.zynamics.bindiff.project.Workspace;
 import com.google.security.zynamics.bindiff.project.diff.DiffLoader.FlowComments;
@@ -60,6 +62,8 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -97,6 +101,8 @@ public final class SwingGraphTab extends GraphViewTab {
   private final SwingGraphViews views;
   private static final Set<Color> recentColors = new LinkedHashSet<>();
   private CriteriaDialog criteria;
+  private JDialog debugWindow;
+  private SuperGraphPanel debugGraph;
   private final JMenuBar menus = new JMenuBar();
   private final ModesMenu modes;
   private final Workspace workspace;
@@ -169,7 +175,6 @@ public final class SwingGraphTab extends GraphViewTab {
       toolbar.add(GraphViewToolbar.viewModes(settings));
       toolbar.add(GraphViewToolbar.layouts(views));
       toolbar.add(GraphViewToolbar.fit(views));
-      toolbar.add(views.createSearchBar());
       add(toolbar, BorderLayout.NORTH);
       var menu = new JMenu("View");
       menu.setMnemonic('V');
@@ -195,8 +200,10 @@ public final class SwingGraphTab extends GraphViewTab {
           views.onMatchSelectionChanged(
               () -> {
                 var selected = views.selectedForMatching();
-                add.setEnabled(BlockMatchEdit.accepts(selected, true));
-                remove.setEnabled(BlockMatchEdit.accepts(selected, false));
+                add.setEnabled(
+                    BlockMatchEdit.accepts(BlockMatchEdit.targets(selected, true), true));
+                remove.setEnabled(
+                    BlockMatchEdit.accepts(BlockMatchEdit.targets(selected, false), false));
               });
           menu.addSeparator();
         }
@@ -262,6 +269,13 @@ public final class SwingGraphTab extends GraphViewTab {
               "Reset Default Node Colors", 'R', event -> views.resetNodeColors(currentMatch())));
       menus.add(selection);
       var searchMenu = new SearchMenu(views);
+      toolbar.add(
+          GraphViewToolbar.selection(
+              views, this::selectByCriteria, () -> getWindowMenu().resetLayout()));
+      toolbar.add(modes.createToolbar());
+      var searchBar = views.createSearchBar();
+      searchBar.add(searchMenu.createToolbar(), BorderLayout.EAST);
+      toolbar.add(searchBar);
       views.onSearchResultsChanged(searchMenu::setResultsAvailable);
       menus.add(searchMenu);
       views.mount(this, copyNodeText);
@@ -272,7 +286,12 @@ public final class SwingGraphTab extends GraphViewTab {
           .put(KeyStroke.getKeyStroke("F10"), "none");
       var window = workspace.getWindow();
       if (window != null) {
-        menus.add(new HelpMenu(new TabPanelFunctions(window, workspace)));
+        var functions = new TabPanelFunctions(window, workspace);
+        if (config.getDebugSettings().getShowMenu()) {
+          var debug = menus.add(new DebugMenu(functions));
+          debug.getItem(0).addActionListener(e -> updateDebugGraph(isShowing()));
+        }
+        menus.add(new HelpMenu(functions));
       }
     } catch (RuntimeException | Error failure) {
       try {
@@ -324,14 +343,15 @@ public final class SwingGraphTab extends GraphViewTab {
       menu.addSeparator();
     } else if (workspaceFile != null && ownsMatch()) {
       var selected = views.selectedForMatching();
-      if (selected.stream()
-          .anyMatch(
-              pair ->
-                  pair == node
-                      || pair.getRawNode(ESide.PRIMARY) == node
-                      || pair.getRawNode(ESide.SECONDARY) == node)) {
-        boolean add = BlockMatchEdit.accepts(selected, true);
-        if (add || BlockMatchEdit.accepts(selected, false)) {
+      for (var pair : selected) {
+        if (pair != node
+            && pair.getRawNode(ESide.PRIMARY) != node
+            && pair.getRawNode(ESide.SECONDARY) != node) {
+          continue;
+        }
+        boolean add =
+            pair.getRawNode(ESide.PRIMARY) == null || pair.getRawNode(ESide.SECONDARY) == null;
+        if (BlockMatchEdit.accepts(BlockMatchEdit.targets(selected, add), add)) {
           addNodeAction(
               menu,
               add ? ADD_MATCH : DELETE_MATCH,
@@ -342,6 +362,7 @@ public final class SwingGraphTab extends GraphViewTab {
               });
           menu.addSeparator();
         }
+        break;
       }
     }
     addNodeAction(
@@ -418,7 +439,7 @@ public final class SwingGraphTab extends GraphViewTab {
         || !ownsMatch()) {
       return;
     }
-    var selected = views.selectedForMatching();
+    var selected = BlockMatchEdit.targets(views.selectedForMatching(), add);
     if (!BlockMatchEdit.accepts(selected, add)) {
       return;
     }
@@ -433,6 +454,9 @@ public final class SwingGraphTab extends GraphViewTab {
         return;
       }
       pending = edit.match;
+      if (debugGraph != null) {
+        debugGraph.showGraph(views.view(EGraph.SUPER_GRAPH).canvas.getGraph());
+      }
       editedBlocks.clear();
       for (var side : ESide.values()) {
         for (var block : data.getRawGraph(side)) {
@@ -717,6 +741,45 @@ public final class SwingGraphTab extends GraphViewTab {
   @Override
   public void setTabActive(boolean active) {
     views.setTabActive(active);
+    updateDebugGraph(active);
+  }
+
+  private void updateDebugGraph(boolean active) {
+    var config = BinDiffConfig.getInstance().getDebugSettings();
+    if (!active
+        || !config.getShowSuperGraph()
+        || getView() == null
+        || workspace.getWindow() == null) {
+      closeDebugGraph();
+      return;
+    }
+    if (debugWindow == null) {
+      debugGraph = new SuperGraphPanel();
+      debugWindow = new JDialog(workspace.getWindow(), "Super Graph: " + getTitle(), false);
+      debugWindow.setContentPane(debugGraph);
+      debugWindow.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+      debugWindow.addWindowListener(
+          new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+              config.setShowSuperGraph(false);
+              closeDebugGraph();
+            }
+          });
+      debugWindow.pack();
+      debugWindow.setLocationRelativeTo(workspace.getWindow());
+      debugGraph.showGraph(views.view(EGraph.SUPER_GRAPH).canvas.getGraph());
+      debugWindow.setVisible(true);
+    }
+  }
+
+  private void closeDebugGraph() {
+    if (debugWindow != null) {
+      debugGraph.detach();
+      debugWindow.dispose();
+      debugGraph = null;
+      debugWindow = null;
+    }
   }
 
   private void chooseNodeColor(Predicate<IViewNode<?>> target) {
@@ -741,6 +804,7 @@ public final class SwingGraphTab extends GraphViewTab {
 
   @Override
   public void dispose() {
+    closeDebugGraph();
     if (getView() != null) {
       modes.dispose();
     }

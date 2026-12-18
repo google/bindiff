@@ -16,25 +16,62 @@ import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedBasicBlock;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.ECommentPlacement;
 import java.awt.BorderLayout;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.util.function.Consumer;
+import javax.swing.AbstractAction;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.PlainDocument;
+import javax.swing.undo.UndoManager;
 
 /** Keeps drafts local until the user confirms the edit. */
 final class GraphCommentEditor extends JPanel {
   private static final class Entry {
     final String label;
-    final String original;
+    String applied;
     final Consumer<String> apply;
-    String draft;
+    PlainDocument document;
+    UndoManager undo;
+    int dot;
+    int mark;
 
     Entry(String label, String text, Consumer<String> apply) {
       this.label = label;
-      this.original = text;
-      this.draft = text;
+      this.applied = text;
       this.apply = apply;
+    }
+
+    PlainDocument document() {
+      if (document == null) {
+        document = new PlainDocument();
+        try {
+          document.insertString(0, applied, null);
+        } catch (BadLocationException impossible) {
+          throw new IllegalStateException(impossible);
+        }
+        undo = new UndoManager();
+        undo.setLimit(100);
+        document.addUndoableEditListener(undo);
+      }
+      return document;
+    }
+
+    String text() {
+      if (document == null) {
+        return applied;
+      }
+      try {
+        return document.getText(0, document.getLength());
+      } catch (BadLocationException impossible) {
+        throw new IllegalStateException(impossible);
+      }
     }
 
     @Override
@@ -78,28 +115,75 @@ final class GraphCommentEditor extends JPanel {
     }
     entries.getAccessibleContext().setAccessibleName("Comment location");
     editor.getAccessibleContext().setAccessibleName("Comment");
+    bindHistory();
     entries.addActionListener(event -> changeLocation());
     changeLocation();
     add(entries, BorderLayout.NORTH);
     add(new JScrollPane(editor), BorderLayout.CENTER);
   }
 
-  private void changeLocation() {
-    if (current != null) {
-      current.draft = editor.getText();
+  private void bindHistory() {
+    var undo =
+        new AbstractAction() {
+          @Override
+          public void actionPerformed(ActionEvent event) {
+            if (current != null && current.undo != null && current.undo.canUndo()) {
+              current.undo.undo();
+            }
+          }
+        };
+    var redo =
+        new AbstractAction() {
+          @Override
+          public void actionPerformed(ActionEvent event) {
+            if (current != null && current.undo != null && current.undo.canRedo()) {
+              current.undo.redo();
+            }
+          }
+        };
+    for (int modifier : new int[] {InputEvent.CTRL_DOWN_MASK, InputEvent.META_DOWN_MASK}) {
+      bindHistoryKey(KeyStroke.getKeyStroke(KeyEvent.VK_Z, modifier), "comment-undo", undo);
+      bindHistoryKey(
+          KeyStroke.getKeyStroke(KeyEvent.VK_Z, modifier | InputEvent.SHIFT_DOWN_MASK),
+          "comment-redo",
+          redo);
     }
-    current = entries.getItemAt(entries.getSelectedIndex());
-    editor.setText(current.draft);
-    editor.setCaretPosition(0);
+    bindHistoryKey(
+        KeyStroke.getKeyStroke(KeyEvent.VK_Y, InputEvent.CTRL_DOWN_MASK), "comment-redo", redo);
+  }
+
+  private void bindHistoryKey(KeyStroke key, String name, AbstractAction action) {
+    editor.getInputMap().put(key, name);
+    editor.getActionMap().put(name, action);
+    getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, name);
+    getActionMap().put(name, action);
+  }
+
+  private void changeLocation() {
+    var next = entries.getItemAt(entries.getSelectedIndex());
+    if (next == current) {
+      return;
+    }
+    if (current != null) {
+      current.dot = editor.getCaret().getDot();
+      current.mark = editor.getCaret().getMark();
+    }
+    current = next;
+    if (current != null) {
+      editor.setDocument(current.document());
+      editor.getCaret().setDot(current.mark);
+      editor.getCaret().moveDot(current.dot);
+    }
   }
 
   boolean applyChanges() {
-    current.draft = editor.getText();
     boolean changed = false;
     for (int i = 0; i < entries.getItemCount(); i++) {
       var entry = entries.getItemAt(i);
-      if (!entry.draft.equals(entry.original)) {
-        entry.apply.accept(entry.draft);
+      var text = entry.text();
+      if (!text.equals(entry.applied)) {
+        entry.apply.accept(text);
+        entry.applied = text;
         changed = true;
       }
     }

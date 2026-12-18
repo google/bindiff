@@ -107,7 +107,7 @@ import javax.swing.Timer;
 /** Owns the two visible sides, the combined view and the separate shared layout graph. */
 public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   private static final double ZOOM_STEP = 0.8;
-  private static final double MAX_ZOOM = 3.0;
+  static final double MAX_ZOOM = 3.0;
   private static final List<EGraph> DISPLAYED =
       List.of(EGraph.PRIMARY_GRAPH, EGraph.SECONDARY_GRAPH, EGraph.COMBINED_GRAPH);
   private ViewData viewData;
@@ -132,7 +132,13 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   private boolean synchronizedViews;
   private boolean moving;
   private ComponentAdapter pendingFit;
-  private LayoutTransition transition;
+  private Transition transition;
+  private final IEventListener<PointerEventArgs> interruptNavigation =
+      event -> {
+        if (transition != null && transition.layoutRole == null) {
+          transition.stop();
+        }
+      };
   private AutomaticLayout pendingLayout;
   private SwingGraphSearch search;
   private String query;
@@ -186,6 +192,9 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
       FlowGraphViewData data, FunctionMatchData match, boolean initial) {
     SwingGraphView.requireEdt();
     var model = data.getCombinedRawGraph();
+    if (initial) {
+      GraphPresentation.colorizeFlowBorders(model);
+    }
     var labels = new IdentityHashMap<SingleViewNode, SearchLabelStyle.CodeLabel>();
     for (var block : model.getNodes()) {
       if (initial) {
@@ -227,16 +236,16 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
       var pair = (RawCombinedBasicBlock) shared.getCombinedNode();
       if (combined
           ? pair.isSelected()
-          : selectedSide(pair, ESide.PRIMARY) || selectedSide(pair, ESide.SECONDARY)) {
+          : selectedOrAbsent(pair, ESide.PRIMARY) && selectedOrAbsent(pair, ESide.SECONDARY)) {
         selected.add(pair);
       }
     }
     return selected;
   }
 
-  private static boolean selectedSide(RawCombinedBasicBlock pair, ESide side) {
+  private static boolean selectedOrAbsent(RawCombinedBasicBlock pair, ESide side) {
     var raw = pair.getRawNode(side);
-    return raw != null && raw.isSelected();
+    return raw == null || raw.isSelected();
   }
 
   boolean applyMatchEdit(
@@ -271,6 +280,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
       for (var role : DISPLAYED) {
         var before = view(role).canvas;
         var after = next.view(role).canvas;
+        after.updateContentBounds();
         after.setZoom(before.getZoom());
         after.setViewPoint(before.getViewPoint());
         next.view(role).selectIncidentEdges();
@@ -303,7 +313,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     pendingSelection = null;
     watchPanes();
     attachFocus();
-    history.reset(nodes, this::view);
+    history.replaceNodes(nodes, this::view, synchronizedViews);
     refreshVisibility();
     for (var role : DISPLAYED) {
       var pane = view(role);
@@ -453,6 +463,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     for (EGraph source : DISPLAYED) {
       var mode = (SwingGraphInputMode) view(source).canvas.getInputMode();
       mode.bindNodeDrag(node -> new NodeDrag(source, node));
+      mode.onEdgeNavigation(center -> navigate(source, center, view(source).canvas.getZoom()));
       view(source).onExpandNeighbors(hidden -> expandNeighbors(source, hidden));
       view(source).onHover(item -> hoverChanged(source, item));
       view(source).onNodeSelectionChanged(() -> queueSelection(source));
@@ -513,6 +524,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
             continue;
           }
           var box = item.getLayout().toRectD();
+          pane.canvas.getGraphModelManager().toFront(item);
           moves.add(
               d ->
                   graph.setNodeLayout(
@@ -544,7 +556,11 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     @Override
     public void dragFinished(IInputModeContext context, PointD original, PointD current) {
       handleMove(context, original, current);
-      affected.forEach(SwingGraphView::storeLayout);
+      for (var pane : affected) {
+        pane.storeLayout();
+        // Shrinking bounds here can pan the linked camera on mouse release.
+        pane.canvas.growContentBounds(pane.graphBounds());
+      }
     }
 
     @Override
@@ -714,10 +730,12 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     // Use both displayed graphs. A larger peer, a hidden item, or a scrollbar can change the fit.
     var first = view(EGraph.PRIMARY_GRAPH);
     var second = view(EGraph.SECONDARY_GRAPH);
+    // GraphOverviewComponent follows its own canvas's content bounds. A shared
+    // camera move alone leaves the overview at the initial 400 x 400 rectangle.
+    first.canvas.updateContentBounds();
+    second.canvas.updateContentBounds();
     fitBounds(
-        List.of(first, second),
-        RectD.add(first.graphBounds(), second.graphBounds()),
-        Double.POSITIVE_INFINITY);
+        role, RectD.add(first.canvas.getContentBounds(), second.canvas.getContentBounds()), false);
   }
 
   @Override
@@ -782,20 +800,22 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   void zoomToSelectedNodes(EGraph role) {
     finishAnimation();
     flushSelection();
-    var panes =
-        synchronizedViews && role != EGraph.COMBINED_GRAPH
-            ? List.of(view(EGraph.PRIMARY_GRAPH), view(EGraph.SECONDARY_GRAPH))
-            : List.of(view(role));
     // An unmatched node may exist only on the other side. Incident edges are also selected.
     RectD bounds = RectD.EMPTY;
-    for (var pane : panes) {
+    for (var pane : cameraPanes(role)) {
       for (var item : pane.canvas.getSelection()) {
         if (item instanceof INode) {
           bounds = RectD.add(bounds, ((INode) item).getLayout().toRectD());
         }
       }
     }
-    fitBounds(panes, bounds, MAX_ZOOM);
+    fitBounds(role, bounds, true);
+  }
+
+  private List<SwingGraphView> cameraPanes(EGraph role) {
+    return synchronizedViews && role != EGraph.COMBINED_GRAPH
+        ? List.of(view(EGraph.PRIMARY_GRAPH), view(EGraph.SECONDARY_GRAPH))
+        : List.of(view(role));
   }
 
   private static double fitScale(GraphComponent canvas, RectD bounds) {
@@ -806,28 +826,72 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     return Math.min(size.getWidth() / bounds.getWidth(), size.getHeight() / bounds.getHeight());
   }
 
-  private void fitBounds(List<SwingGraphView> panes, RectD bounds, double maxZoom) {
+  private void fitBounds(EGraph role, RectD bounds, boolean selection) {
     if (bounds.getWidth() <= 0 || bounds.getHeight() <= 0) {
       return;
     }
     double zoom = Double.POSITIVE_INFINITY;
-    for (var side : panes) {
+    for (var side : cameraPanes(role)) {
       zoom = Math.min(zoom, fitScale(side.canvas, bounds));
     }
     if (!Double.isFinite(zoom)) {
       return;
     }
+    navigate(
+        role,
+        bounds.getCenter(),
+        selection ? Math.min(MAX_ZOOM, zoom * .95) : zoom * .95,
+        selection ? animationSpeed(role) : 0);
+  }
+
+  private int animationSpeed(EGraph role) {
+    return settings != null && view(role).canvas.isShowing()
+        ? settings.getDisplaySettings().getAnimationSpeed()
+        : 0;
+  }
+
+  private void navigate(EGraph role, PointD center, double zoom) {
+    navigate(role, center, zoom, animationSpeed(role));
+  }
+
+  // Move both panes on the same clock. Camera feedback would otherwise apply the pan twice.
+  Transition navigate(EGraph role, PointD center, double zoom, int speed) {
+    finishAnimation();
     cancelInitialFit();
+    var panes = cameraPanes(role);
+    boolean animate = speed > 0 && speed <= 10;
+    var duration = Duration.ofMillis(animate ? 100L * speed : 0);
+    var tracks = new ArrayList<IAnimation>();
     moving = true;
     try {
-      for (var side : panes) {
-        if (side.canvas.getGraph().getNodes().size() > 0) {
-          side.canvas.zoomTo(Math.min(maxZoom, zoom * 0.95), bounds.getCenter());
+      for (var pane : panes) {
+        var canvas = pane.canvas;
+        if (canvas.getGraph().getNodes().size() == 0) {
+          continue;
         }
+        if (!animate) {
+          canvas.zoomTo(zoom, center);
+          continue;
+        }
+        var from = canvas.getCenter();
+        var scale = canvas.getZoom();
+        tracks.add(
+            IAnimation.fromCallback(
+                t ->
+                    canvas.zoomTo(
+                        t == 1 ? zoom : scale + (zoom - scale) * t,
+                        t == 1 ? center : PointD.interpolate(from, center, t)),
+                duration));
       }
     } finally {
       moving = false;
     }
+    if (tracks.isEmpty()) {
+      return null;
+    }
+    transition = new Transition(null, IAnimation.createParallelAnimation(tracks), duration);
+    transition.start();
+    return transition;
   }
 
   public void bind(GraphSettings settings) {
@@ -846,11 +910,19 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   }
 
   private void attachFocus() {
+    for (var role : DISPLAYED) {
+      view(role).canvas.addPointerDownListener(interruptNavigation);
+      view(role).canvas.addWheelListener(interruptNavigation);
+    }
     view(EGraph.PRIMARY_GRAPH).canvas.addPointerUpListener(focusPrimary);
     view(EGraph.SECONDARY_GRAPH).canvas.addPointerUpListener(focusSecondary);
   }
 
   private void detachFocus() {
+    for (var role : DISPLAYED) {
+      view(role).canvas.removePointerDownListener(interruptNavigation);
+      view(role).canvas.removeWheelListener(interruptNavigation);
+    }
     view(EGraph.PRIMARY_GRAPH).canvas.removePointerUpListener(focusPrimary);
     view(EGraph.SECONDARY_GRAPH).canvas.removePointerUpListener(focusSecondary);
   }
@@ -1249,6 +1321,11 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   }
 
   private SwingGraphLayout prepareLayout(List<EGraph> independent) {
+    return prepareLayout(
+        independent, SwingGraphLayout.create(settings.getLayoutSettings(), synchronizedViews));
+  }
+
+  private SwingGraphLayout prepareLayout(List<EGraph> independent, ILayoutAlgorithm algorithm) {
     finishAnimation();
     flushSelection();
     var targets = new ArrayList<SwingGraphView>();
@@ -1260,9 +1337,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
       independent.forEach(role -> targets.add(view(role)));
     }
     return new SwingGraphLayout(
-        views.values(),
-        targets,
-        SwingGraphLayout.create(settings.getLayoutSettings(), synchronizedViews));
+        views.values(), targets, algorithm, synchronizedViews ? view(EGraph.COMBINED_GRAPH) : null);
   }
 
   private boolean finishLayout(SwingGraphLayout layout, List<EGraph> independent) {
@@ -1556,6 +1631,10 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
 
   private void relayout(List<EGraph> independent) {
     if (!settings.getLayoutSettings().getAutomaticLayouting()) {
+      for (var role : synchronizedViews ? DISPLAYED : independent) {
+        var pane = view(role);
+        pane.canvas.growContentBounds(pane.graphBounds());
+      }
       return;
     }
     if (view(activeView()).canvas.isShowing()) {
@@ -1851,25 +1930,13 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     var bounds = item.getLayout();
     double zoom = canvas.getZoom();
     if (zoomToFit) {
-      var size = canvas.getInnerSize();
-      double fit =
-          Math.min(size.getWidth() / bounds.getWidth(), size.getHeight() / bounds.getHeight());
+      double fit = Double.POSITIVE_INFINITY;
+      for (var side : cameraPanes(role)) {
+        fit = Math.min(fit, fitScale(side.canvas, bounds.toRectD()));
+      }
       zoom = Math.min(MAX_ZOOM, 0.95 * fit);
     }
-    moving = true;
-    try {
-      canvas.zoomTo(zoom, bounds.getCenter());
-      if (role != EGraph.COMBINED_GRAPH && synchronizedViews) {
-        var peer =
-            view(role == EGraph.PRIMARY_GRAPH ? EGraph.SECONDARY_GRAPH : EGraph.PRIMARY_GRAPH)
-                .canvas;
-        if (peer.getGraph().getNodes().size() > 0) {
-          peer.zoomTo(zoom, bounds.getCenter());
-        }
-      }
-    } finally {
-      moving = false;
-    }
+    navigate(role, bounds.getCenter(), zoom);
     return true;
   }
 
@@ -1930,9 +1997,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     settings.getLayoutSettings().setDefaultGraphLayout(layout);
     var request = prepareLayout(List.of(role));
     if (calculateLayout(request) && !views.isEmpty()) {
-      int speed =
-          view(role).canvas.isShowing() ? settings.getDisplaySettings().getAnimationSpeed() : 0;
-      applyLayout(role, request, speed);
+      applyLayout(role, request, animationSpeed(role));
     }
   }
 
@@ -1945,7 +2010,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     }
   }
 
-  LayoutTransition applyLayout(EGraph role, SwingGraphLayout request, int speed) {
+  Transition applyLayout(EGraph role, SwingGraphLayout request, int speed) {
     SwingGraphView.requireEdt();
     finishAnimation();
     if (speed < 1 || speed > 10) {
@@ -1981,7 +2046,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
                   animation, new ViewportAnimation(anchor, target, duration));
         }
       }
-      transition = new LayoutTransition(role, animation, duration);
+      transition = new Transition(role, animation, duration);
       transition.start();
     }
     return transition;
@@ -1995,14 +2060,15 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
 
   // A single clock drives both layouts and their projected side views. Only the final
   // geometry is written to the model, even if a second command interrupts the animation.
-  final class LayoutTransition {
-    private final EGraph role;
+  final class Transition {
+    // A camera-only transition never writes geometry or fits the graph on completion.
+    private final EGraph layoutRole;
     private final IAnimation animation;
     private final Timer timer;
     private long start;
 
-    LayoutTransition(EGraph role, IAnimation animation, Duration duration) {
-      this.role = role;
+    Transition(EGraph layoutRole, IAnimation animation, Duration duration) {
+      this.layoutRole = layoutRole;
       this.animation = animation;
       timer =
           new Timer(
@@ -2027,18 +2093,26 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
       }
       boolean done = time >= 1;
       try {
+        moving = layoutRole == null;
         animation.animate(done ? 1 : time * time * (3 - 2 * time));
-        if (!done && synchronizedViews && role != EGraph.COMBINED_GRAPH) {
+        if (!done
+            && layoutRole != null
+            && synchronizedViews
+            && layoutRole != EGraph.COMBINED_GRAPH) {
           copySharedLayout();
         }
       } catch (RuntimeException | Error failure) {
         stop();
         throw failure;
+      } finally {
+        moving = false;
       }
       if (done) {
         stop();
-        storeLayout(List.of(role));
-        fitAfterLayout(List.of(role));
+        if (layoutRole != null) {
+          storeLayout(List.of(layoutRole));
+          fitAfterLayout(List.of(layoutRole));
+        }
       }
     }
 
@@ -2220,17 +2294,10 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
 
   void layout(EGraph source, ILayoutAlgorithm algorithm) {
     SwingGraphView.requireEdt();
-    finishAnimation();
-    flushSelection();
-    if (!synchronizedViews) {
-      view(source).canvas.getGraph().applyLayout(algorithm);
-      view(source).storeLayout();
-      return;
-    }
-    sizeNodes();
-    view(EGraph.SUPER_GRAPH).canvas.getGraph().applyLayout(algorithm);
-    view(EGraph.COMBINED_GRAPH).canvas.getGraph().applyLayout(algorithm);
-    storeLayout(List.of(source));
+    var roles = List.of(source);
+    var request = prepareLayout(roles, algorithm);
+    request.execute();
+    finishLayout(request, roles);
   }
 
   private void copySharedLayout() {

@@ -19,7 +19,10 @@ import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphView
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.CircularGraphLayoutAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.FitGraphContentAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.HierarchicalGraphLayoutAction;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.InverseSelectionAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.OrthogonalGraphLayoutAction;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SelectAncestorsAction;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SelectSuccessorsAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SwitchToCombinedViewModeAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SwitchToNormalViewModeAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.ZoomToSelectedAction;
@@ -28,6 +31,8 @@ import java.awt.Color;
 import java.awt.Insets;
 import javax.swing.Action;
 import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JToolBar;
 
 /** Graph controls shared by call and flow tabs. */
@@ -76,6 +81,45 @@ public final class GraphViewToolbar {
     return bar;
   }
 
+  public static JToolBar selection(GraphViewCommands commands, Runnable criteria, Runnable reset) {
+    var bar = group();
+    add(bar, new SelectAncestorsAction(commands), "select_ancestors", "Select Ancestors");
+    add(bar, new SelectSuccessorsAction(commands), "select_successors", "Select Successors");
+    add(bar, new InverseSelectionAction(commands), "invert_selection", "Invert Selection");
+    add(bar, null, "select_by_criteria", "Select by Criteria")
+        .addActionListener(e -> criteria.run());
+    add(bar, null, "default_window_layout", "Reset Window Layout")
+        .addActionListener(e -> reset.run());
+    return bar;
+  }
+
+  public static JToolBar toggles(
+      JCheckBoxMenuItem layout,
+      JCheckBoxMenuItem proximity,
+      JCheckBoxMenuItem freeze,
+      JCheckBoxMenuItem sync) {
+    var bar = group();
+    toggle(bar, layout, "autolayout");
+    toggle(bar, proximity, "proximity_browsing");
+    var lock = toggle(bar, freeze, "proximity_browsing_freeze");
+    lock.setEnabled(proximity.isSelected());
+    proximity.addItemListener(e -> lock.setEnabled(proximity.isSelected() && freeze.isEnabled()));
+    toggle(bar, sync, "synchron_graphs");
+    return bar;
+  }
+
+  private static JButton toggle(JToolBar bar, JCheckBoxMenuItem item, String name) {
+    var button = add(bar, null, name + "_off", item.getText());
+    String path = "data/toolbaricons/" + name + "_on";
+    button.setSelectedIcon(ResourceUtils.getImageIcon(path + "_up.png"));
+    button.setRolloverSelectedIcon(ResourceUtils.getImageIcon(path + "_hover.png"));
+    button.setSelected(item.isSelected());
+    item.addItemListener(e -> button.setSelected(item.isSelected()));
+    item.addPropertyChangeListener("enabled", e -> button.setEnabled(item.isEnabled()));
+    button.addActionListener(e -> item.doClick(0));
+    return button;
+  }
+
   static JToolBar group() {
     var bar = new JToolBar();
     bar.setFloatable(false);
@@ -86,8 +130,9 @@ public final class GraphViewToolbar {
     return bar;
   }
 
-  private static void add(JToolBar bar, Action action, String name, String tip) {
-    var button = bar.add(action);
+  private static JButton add(JToolBar bar, Action action, String name, String tip) {
+    var button = new JButton(action);
+    bar.add(button);
     button.setMargin(new Insets(0, 0, 0, 0));
     button.setRolloverEnabled(true);
     String path = "data/toolbaricons/" + name;
@@ -95,5 +140,6 @@ public final class GraphViewToolbar {
     button.setRolloverIcon(ResourceUtils.getImageIcon(path + "_hover.png"));
     button.setPressedIcon(ResourceUtils.getImageIcon(path + "_down.png"));
     button.setToolTipText(tip);
+    return button;
   }
 }

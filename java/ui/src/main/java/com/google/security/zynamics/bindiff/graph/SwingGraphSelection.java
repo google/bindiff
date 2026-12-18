@@ -12,6 +12,7 @@
 
 package com.google.security.zynamics.bindiff.graph;
 
+import com.google.security.zynamics.bindiff.enums.EFunctionType;
 import com.google.security.zynamics.bindiff.enums.EGraph;
 import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.graph.backgroundrendering.GraphTitlePainter;
@@ -25,6 +26,7 @@ import com.google.security.zynamics.bindiff.project.userview.FlowGraphViewData;
 import com.google.security.zynamics.bindiff.project.userview.ViewData;
 import com.google.security.zynamics.bindiff.resources.Colors;
 import com.google.security.zynamics.bindiff.utils.ResourceUtils;
+import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -39,6 +41,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -104,22 +107,19 @@ final class SwingGraphSelection {
           });
       panes.put(role, pane);
     }
-    reset(nodes, views);
+    replaceNodes(nodes, views, false);
   }
 
-  // Selection history indexes refer to the previous topology, not the replacement rows.
-  void reset(List<SuperViewNode> nodes, Function<EGraph, SwingGraphView> views) {
-    history.clear();
-    cursor = -1;
+  void replaceNodes(
+      List<SuperViewNode> nodes, Function<EGraph, SwingGraphView> views, boolean linked) {
     updating = true;
     try {
       panes.forEach(
           (role, pane) -> {
+            var previous = List.copyOf(pane.nodes);
             pane.graph = views.apply(role);
-            pane.snapshots.clearSnapshots();
             pane.nodes.clear();
             pane.highlighted.clear();
-            pane.within = null;
             pane.rows = new int[0];
             pane.list.setListData(new String[0]);
             for (var shared : nodes) {
@@ -133,12 +133,55 @@ final class SwingGraphSelection {
                 pane.nodes.add(new GraphSidebarNode(pair, node));
               }
             }
+            if (!previous.isEmpty()) {
+              var indices = new EnumMap<ESide, Map<IAddress, Integer>>(ESide.class);
+              for (var side : ESide.values()) {
+                var byAddress = new HashMap<IAddress, Integer>();
+                for (int i = 0; i < pane.nodes.size(); i++) {
+                  var address = pane.nodes.get(i).getAddress(side);
+                  if (address != null) {
+                    byAddress.put(address, i);
+                  }
+                }
+                indices.put(side, byAddress);
+              }
+              for (var state : history) {
+                state.put(role, remap(state.get(role), previous, indices));
+              }
+              if (pane.within != null) {
+                pane.within = remap(pane.within, previous, indices);
+              }
+            }
             pane.refresh(pane.selected());
           });
     } finally {
       updating = false;
     }
+    if (!history.isEmpty()) {
+      if (linked) {
+        relink(true);
+      } else {
+        rebuildHistory();
+      }
+    }
     record();
+  }
+
+  // Rows are not stable across match edits. A split projects to both halves; a join
+  // selects the new row if either member was selected, never by opposite-side address.
+  private static BitSet remap(
+      BitSet old, List<GraphSidebarNode> previous, Map<ESide, Map<IAddress, Integer>> indices) {
+    var result = new BitSet();
+    for (var side : ESide.values()) {
+      var byAddress = indices.get(side);
+      for (int i = old.nextSetBit(0); i >= 0; i = old.nextSetBit(i + 1)) {
+        var index = byAddress.get(previous.get(i).getAddress(side));
+        if (index != null) {
+          result.set(index);
+        }
+      }
+    }
+    return result;
   }
 
   void editOptions(EGraph role, Predicate<Options> edit) {
@@ -192,6 +235,23 @@ final class SwingGraphSelection {
         });
   }
 
+  private static Color functionBackground(EFunctionType type) {
+    switch (type) {
+      case NORMAL:
+        return Colors.FUNCTION_TYPE_NORMAL;
+      case IMPORTED:
+        return Colors.FUNCTION_TYPE_IMPORTED;
+      case LIBRARY:
+        return Colors.FUNCTION_TYPE_LIBRARY;
+      case THUNK:
+        return Colors.FUNCTION_TYPE_THUNK;
+      case MIXED:
+        return Colors.TABLE_CELL_CHANGED_BACKGROUND;
+      default:
+        return Colors.FUNCTION_TYPE_UNKNOWN;
+    }
+  }
+
   JScrollPane nodes(EGraph role, ViewData data, Consumer<String> copy) {
     var pane = panes.get(role);
     var list = new JScrollPane(pane.list);
@@ -219,6 +279,7 @@ final class SwingGraphSelection {
           list.setViewportView(expanded ? pane.list : null);
         });
     var menu = new JPopupMenu();
+    EFunctionType functionType = null;
     for (var side : ESide.values()) {
       if (role == EGraph.PRIMARY_GRAPH && side != ESide.PRIMARY
           || role == EGraph.SECONDARY_GRAPH && side != ESide.SECONDARY
@@ -233,6 +294,8 @@ final class SwingGraphSelection {
         menu.addSeparator();
       }
       if (data instanceof FlowGraphViewData) {
+        var type = ((FlowGraphViewData) data).getRawGraph(side).getFunctionType();
+        functionType = functionType == null || functionType == type ? type : EFunctionType.MIXED;
         pane.copyItem(menu, prefix + "Function Address", data.getAddress(side).toHexString(), copy);
         pane.copyItem(
             menu, prefix + "Function Name", ((FlowGraphViewData) data).getFunctionName(side), copy);
@@ -242,6 +305,11 @@ final class SwingGraphSelection {
         pane.copyItem(menu, prefix + "Image Hash", metadata.getImageHash(side), copy);
         pane.copyItem(menu, prefix + "IDB Name", metadata.getIdbName(side), copy);
       }
+    }
+    if (functionType != null) {
+      header.setOpaque(true);
+      header.setBackground(functionBackground(functionType));
+      header.setForeground(Color.BLACK);
     }
     if (menu.getComponentCount() > 0) {
       header.setComponentPopupMenu(menu);
@@ -305,10 +373,7 @@ final class SwingGraphSelection {
   // branch. Neighboring independent states may now represent the same selection.
   void relink(boolean combined) {
     var pairs = panes.get(EGraph.COMBINED_GRAPH).nodes;
-    int write = 0;
-    int position = 0;
-    for (int read = 0; read < history.size(); read++) {
-      var state = history.get(read);
+    for (var state : history) {
       var both = state.get(EGraph.COMBINED_GRAPH);
       var left = state.get(EGraph.PRIMARY_GRAPH);
       var right = state.get(EGraph.SECONDARY_GRAPH);
@@ -328,6 +393,15 @@ final class SwingGraphSelection {
           right.set(s++, select);
         }
       }
+    }
+    rebuildHistory();
+  }
+
+  private void rebuildHistory() {
+    int write = 0;
+    int position = 0;
+    for (int read = 0; read < history.size(); read++) {
+      var state = history.get(read);
       if (write == 0 || !state.equals(history.get(write - 1))) {
         history.set(write++, state);
       }
@@ -468,21 +542,24 @@ final class SwingGraphSelection {
 
     Pane(EGraph role, SwingGraphView graph, Consumer<EGraph> selected) {
       this.graph = graph;
+      Consumer<Runnable> preview =
+          change -> {
+            updating = true;
+            try {
+              change.run();
+              selected.accept(role);
+            } finally {
+              updating = false;
+            }
+          };
       snapshots =
           new GraphSelectionHistoryTree(
               role,
               calls,
               nodes,
               (menu, entry) -> this.graph.populateNodeMenu(menu, entry.node),
-              entry -> {
-                updating = true;
-                try {
-                  entry.node.setSelected(!entry.isSelected());
-                  selected.accept(role);
-                } finally {
-                  updating = false;
-                }
-              });
+              entry -> preview.accept(() -> entry.node.setSelected(!entry.isSelected())),
+              () -> preview.accept(() -> selected().stream().forEach(i -> select(i, false))));
       list.addMouseListener(this);
       list.setToolTipText("");
       list.setCellRenderer(
@@ -495,6 +572,10 @@ final class SwingGraphSelection {
               if (index >= 0 && index < rows.length) {
                 var entry = nodes.get(rows[index]);
                 label.setIcon(entry.icon());
+                if (calls && !selected) {
+                  label.setBackground(functionBackground(entry.getFunctionType()));
+                  label.setForeground(Color.BLACK);
+                }
                 label.setFont(
                     entry.isSelected() ? owner.getFont().deriveFont(Font.BOLD) : owner.getFont());
                 if (!selected && !entry.isVisible()) {

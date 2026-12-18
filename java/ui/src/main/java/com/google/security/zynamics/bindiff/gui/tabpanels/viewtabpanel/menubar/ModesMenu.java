@@ -22,6 +22,7 @@ import com.google.security.zynamics.bindiff.graph.settings.GraphSettings;
 import com.google.security.zynamics.bindiff.graph.settings.GraphSettingsChangedListenerAdapter;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SwitchToCombinedViewModeAction;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.SwitchToNormalViewModeAction;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphViewToolbar;
 import com.google.security.zynamics.bindiff.utils.GuiUtils;
 import java.awt.Toolkit;
 import java.awt.event.KeyEvent;
@@ -30,6 +31,7 @@ import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JToolBar;
 
 public final class ModesMenu extends JMenu {
   private final JRadioButtonMenuItem normalViewMode;
@@ -121,6 +123,11 @@ public final class ModesMenu extends JMenu {
     settingsListener.proximityBrowsingChanged(proximity);
     settingsListener.proximityBrowsingFrozenChanged(proximity);
     settings.addListener(settingsListener);
+  }
+
+  public JToolBar createToolbar() {
+    return GraphViewToolbar.toggles(
+        automaticLayout, proximityBrowsing, proximityFreezeMode, synchronizeGraphs);
   }
 
   public void dispose() {

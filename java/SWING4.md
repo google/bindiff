@@ -54,7 +54,7 @@ in its offline environment. The local checks do not verify this setup.
 
 Require Gradle's `BUILD SUCCESSFUL` and check the
 [UI tests](ui/src/test/java/com/google/security/zynamics/bindiff/graph/SwingGraphViewsTest.java)
-in `java/ui/build/reports/tests/test/index.html`. Expect 103 test methods and
+in `java/ui/build/reports/tests/test/index.html`. Expect 122 test methods and
 no failures. GraphImageWriteTest's symbolic link case requires permission to
 create a link. If the OS denies it, rerun that suite on a filesystem with
 link support. Investigate any other skip. Stop on any SDK or licensing error.
@@ -95,8 +95,17 @@ The offscreen checks exercise:
   together, the bends only move once and cancel restores the starting layout.
   In linked normal views, the corresponding node moves by the same distance.
   The combined view keeps a separate layout. Click an edge to center the
-  farther endpoint, or Shift-click to toggle its selection. Zoom out and
-  check node and edge previews, including names with angle brackets.
+  farther endpoint, or Shift-click to toggle its selection. Check edge
+  previews at normal zoom and node previews when zoomed out. Include
+  names with angle brackets and hover over a hidden-neighbor count.
+- Middle-click or Alt-click a label. Copy part of one column, press Escape
+  and check that the graph selection is unchanged. In the comment editor,
+  switch between two locations and check that each has its own Undo and Redo.
+  With a matched block, check that the column divider leaves the two label
+  bounds aligned. Select an unmatched instruction, highlight a search match,
+  clear both and compare the restored colors.
+- Check the wheel in both scroll and zoom modes. Ctrl swaps the two.
+  Alt-scroll pans horizontally. Shift-zoom centers on the selection.
 - Drag the background with the left button to pan. Ctrl-drag a rectangle
   to add visible nodes to the selection without moving the viewport. Repeat
   the box in reverse and check that selected nodes stay selected. Verify
@@ -132,7 +141,8 @@ The offscreen checks exercise:
   or both. Check both independent and synchronized views, frozen visibility
   and parallel jumps with unmatched edges on either side.
 - Search menu and toolbar: check literal and regular-expression searches,
-  case sensitivity, visibility and selection filters. Cycle between nodes,
+  case sensitivity, visibility and selection filters. Cancel Search Settings
+  and check that the menu is unchanged. Repeat with OK. Cycle between nodes,
   then navigate individual occurrences in the results table. Check both sides,
   unmatched items with identical addresses, repeated text, invalid patterns
   and clearing highlights after a border color change. Try independent tabs.
@@ -183,7 +193,8 @@ The offscreen checks exercise:
   Check that each side skips missing members and that an empty result leaves
   the clipboard unchanged. In flow graphs, only addresses are available.
   After Undo, click a member to toggle it without discarding Redo. Select the
-  group to restore it. Check a new selection after Undo, the 30-entry limit,
+  group to restore it, then click it again to clear the selection without
+  deleting the saved group. Check a new selection after Undo, the 30-entry limit,
   closing the tab and replacing a graph after a match edit.
 - Mode: switch between Normal and Combined (Ctrl+1 and Ctrl+2, Command
   on macOS). Check that toolbar changes also update the radio buttons.
@@ -215,6 +226,9 @@ The offscreen checks exercise:
   Maximize each side (F9/F10), toggle the overviews (F11), and reset the
   active layout (F12). Combined and one-sided views disable the side toggles.
   Verify search and zoom while the secondary pane is expanded.
+  Fit a linked graph wider than 400 world units with nodes at negative
+  coordinates. Check that **both** overview panes show every visible node,
+  including after a drag beyond the old bounds or a match edit.
 - Graphs > Graph Settings (F2): blank or zero distances must not change any
   settings. The three layout panels affect the next layout. Scrollbars,
   mouse controls and Edges > Draw bends update the live canvases. Toggle
@@ -225,6 +239,11 @@ The offscreen checks exercise:
   not desktop data.
 - Three layout families, shared and independent cameras, overview splitters,
   title placement and listener removal.
+  With synchronized horizontal hierarchical layout, check the combined
+  graph's paired nodes: primary-only links use the lower third, shared
+  links the middle and secondary-only links the upper third. Compare both
+  ends of parallel links, a reverse link and a one-sided node. Self-loops
+  use the native router. Exact bends and order need not match the old SDK.
   Initial layout from the project loaders runs on a detached graph on the
   loader thread. Check the resulting node rectangles and edge routes against
   synchronous layout in both synchronization modes. Close a tab or change a
@@ -241,11 +260,17 @@ The offscreen checks exercise:
   Interrupt a transition with a second layout, Fit, a tab switch, print
   preview or export. The interrupted graph must settle first. Close a
   tab during motion and check that no late event updates a closed pane.
+  Follow an edge and navigate to a search hit. Interrupt the motion with
+  a mouse wheel gesture; a later frame must not override the new camera.
   With automatic layout enabled, change the proximity selection twice
   before calculation finishes. Check that both independent panes update
   and only the latest result is applied.
   Run the focused tests with
-  `gradle -p java :ui:test --tests '*SwingGraphViewsTest.*Layout*' --tests '*SwingGraphViewsTest.graphPanes*'`.
+  `gradle -p java :ui:test --tests '*SwingGraphViewsTest.*Layout*' --tests '*SwingGraphViewsTest.horizontalCombined*' --tests '*SwingGraphViewsTest.cameraNavigation*'`.
+- Compare a dense graph with 999, 1,000, 3,000 and 3,001 visible edges.
+  The overview hides edges at 1,000. The main canvas hides edges above
+  3,000 only below 10% zoom. Check bend markers at 20% and text at 30%,
+  then export the whole graph without changing the viewport.
 - Whole graph versus viewport for PNG, JPEG, GIF, SVG and printable pages;
   output dimensions, clipping, destination validation and failure cleanup.
   Each image in an export is encoded to a sibling temporary file before
@@ -315,8 +340,11 @@ They do not exercise native dialogs or recovery after process termination.
 In an open, paired flow graph select one unmatched block on each side.
 Choose **View > Add Basic Block Match** or use a selected block's context menu.
 To split pairs, select one or more matched blocks and choose **Delete Basic
-Block Matches**. Neither operation infers instruction matches. The edited
-graph has its own selection history. Automatic layout follows the tab setting.
+Block Matches**. In unsynchronized side-by-side views, selecting only one
+half must not split a pair. Neither operation infers instruction matches.
+Check selection Undo and Redo after splitting and rejoining a pair. History
+follows the blocks by side and address, not their previous row numbers.
+Automatic layout follows the tab setting.
 With Automatic Layout enabled, try canceling a match edit during calculation.
 The existing panes, selection and any earlier pending edit must stay in place.
 Retry the edit, then reopen the view after saving. With Automatic Layout
@@ -334,7 +362,7 @@ edits and check that the workspace remains unchanged on disk.
 Run the focused offscreen cases with:
 
 ```sh
-gradle -p java :ui:test --tests '*SwingGraphViewsTest.manual*'
+gradle -p java :ui:test --tests '*SwingGraphViewsTest.manual*' --tests '*SwingGraphViewsTest.unlinkedMatch*'
 ```
 
 These exercise menu commands in loaded tabs, stale popups, cameras,
@@ -354,7 +382,9 @@ function. A different, unloaded or incomplete target must not replace rows.
 
 Ordinary and function-view loaders read synthetic fixtures from disk.
 Repeat the workspace and tab checks with representative projects, including
-reopening the same view twice.
+reopening the same view twice. With the super graph debug view enabled,
+check that changing tabs, editing a match and closing the tab do not leave a
+stale preview or change the graph used for layout.
 Text search marks matching node borders and highlights occurrences in the
 table and graph labels. Check other fonts, display scales and scripts. Address
 lookup is exact hexadecimal. Check native results dialog ownership, hiding and

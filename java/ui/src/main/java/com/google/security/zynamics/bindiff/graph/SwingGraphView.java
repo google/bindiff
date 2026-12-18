@@ -18,6 +18,8 @@ import com.google.security.zynamics.bindiff.graph.backgroundrendering.GraphTitle
 import com.google.security.zynamics.bindiff.graph.nodes.CombinedViewNode;
 import com.google.security.zynamics.bindiff.graph.nodes.SingleViewNode;
 import com.google.security.zynamics.bindiff.graph.nodes.SuperViewNode;
+import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
+import com.google.security.zynamics.bindiff.project.rawflowgraph.RawBasicBlock;
 import com.google.security.zynamics.bindiff.resources.Colors;
 import com.google.security.zynamics.zylib.gui.zygraph.edges.CBend;
 import com.google.security.zynamics.zylib.gui.zygraph.edges.CViewEdge;
@@ -35,6 +37,7 @@ import com.yworks.yfiles.geometry.RectD;
 import com.yworks.yfiles.graph.FilteredGraphWrapper;
 import com.yworks.yfiles.graph.Graph;
 import com.yworks.yfiles.graph.GraphItemTypes;
+import com.yworks.yfiles.graph.IBend;
 import com.yworks.yfiles.graph.IEdge;
 import com.yworks.yfiles.graph.ILabel;
 import com.yworks.yfiles.graph.IModelItem;
@@ -54,21 +57,32 @@ import com.yworks.yfiles.view.ContextConfigurator;
 import com.yworks.yfiles.view.DashStyle;
 import com.yworks.yfiles.view.GraphComponent;
 import com.yworks.yfiles.view.GraphOverviewComponent;
+import com.yworks.yfiles.view.GraphOverviewRenderer;
+import com.yworks.yfiles.view.IBoundsProvider;
 import com.yworks.yfiles.view.IGraphSelection;
+import com.yworks.yfiles.view.IObjectRenderer;
 import com.yworks.yfiles.view.IRenderContext;
 import com.yworks.yfiles.view.IRenderTreeElement;
+import com.yworks.yfiles.view.IVisibilityTestable;
 import com.yworks.yfiles.view.IVisual;
+import com.yworks.yfiles.view.IVisualCreator;
+import com.yworks.yfiles.view.MouseWheelBehaviors;
 import com.yworks.yfiles.view.Pen;
+import com.yworks.yfiles.view.PointerEventArgs;
+import com.yworks.yfiles.view.input.IHitTestable;
 import java.awt.BasicStroke;
 import java.awt.Color;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Graphics2D;
+import java.awt.event.MouseWheelEvent;
 import java.awt.geom.Ellipse2D;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -97,6 +111,7 @@ final class SwingGraphView implements AutoCloseable {
   private final IEventListener<ItemEventArgs<IModelItem>> added = e -> select(e.getItem(), true);
   private final IEventListener<ItemEventArgs<IModelItem>> removed = e -> select(e.getItem(), false);
   private final ModelListener listener = new ModelListener();
+  private final IEventListener<PointerEventArgs> wheelListener = this::wheel;
   final GraphComponent canvas;
   final GraphOverviewComponent overview;
   private Runnable nodeSelectionChanged;
@@ -199,7 +214,10 @@ final class SwingGraphView implements AutoCloseable {
             n -> ((IViewNode<?>) n.getTag()).isVisible(),
             e -> ((IViewEdge<?>) e.getTag()).isVisible());
     canvas = new GraphComponent();
+    var manager = canvas.getGraphModelManager();
+    manager.setEdgeRenderer(new EdgeRenderer(manager.getEdgeRenderer()));
     canvas.setGraph(visible);
+    canvas.addWheelListener(wheelListener);
     // A loader may be calculating against an earlier snapshot of this projection.
     visible.addNodeLayoutChangedListener((sender, node, old) -> layoutRevision++);
     visible.addBendAddedListener(event -> layoutRevision++);
@@ -218,6 +236,11 @@ final class SwingGraphView implements AutoCloseable {
     hover.addHoveredItemChangedListener(
         event -> {
           var item = event.getItem();
+          hover.setHoverCursor(
+              item instanceof IBend ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : null);
+          if (item instanceof IBend) {
+            item = ((IBend) item).getOwner();
+          }
           if (!closed && hoverChanged != null) {
             hoverChanged.accept(item instanceof ILabel ? ((ILabel) item).getOwner() : item);
           }
@@ -227,7 +250,7 @@ final class SwingGraphView implements AutoCloseable {
     mode.setToolTipItems(selectable.or(GraphItemTypes.NODE_LABEL));
     mode.addQueryItemToolTipListener(
         event -> {
-          var text = toolTip(event.getItem(), canvas.getZoom());
+          var text = queryToolTip(event.getItem(), canvas.getZoom());
           if (text != null) {
             event.setToolTip(text);
           }
@@ -264,6 +287,15 @@ final class SwingGraphView implements AutoCloseable {
         });
     canvas.setInputMode(mode);
     overview = new GraphOverviewComponent(canvas);
+    overview.setGraphOverviewRenderer(
+        new GraphOverviewRenderer() {
+          @Override
+          protected void paintEdge(IRenderContext context, Graphics2D g, IEdge edge) {
+            if (visible.getEdges().size() < 1000) {
+              super.paintEdge(context, g, edge);
+            }
+          }
+        });
     selection = canvas.getSelection();
     nodes.forEach((n, item) -> reflect(item, n.isSelected()));
     edges.forEach((e, item) -> reflect(item, e.isSelected()));
@@ -279,6 +311,40 @@ final class SwingGraphView implements AutoCloseable {
     } catch (RuntimeException | Error failure) {
       close();
       throw failure;
+    }
+  }
+
+  // Visibility belongs to the render context: a full export can be at 100%
+  // even while the live viewport is zoomed far out. Keep layout bounds intact.
+  private final class EdgeRenderer implements IObjectRenderer {
+    private final IObjectRenderer delegate;
+
+    EdgeRenderer(IObjectRenderer delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public IVisibilityTestable getVisibilityTestable(Object item) {
+      return (context, clip) ->
+          (context.getZoom() >= .1 || visible.getEdges().size() <= 3000)
+              && delegate.getVisibilityTestable(item).isVisible(context, clip);
+    }
+
+    @Override
+    public IHitTestable getHitTestable(Object item) {
+      return (context, point) ->
+          (canvas.getZoom() >= .1 || visible.getEdges().size() <= 3000)
+              && delegate.getHitTestable(item).isHit(context, point);
+    }
+
+    @Override
+    public IBoundsProvider getBoundsProvider(Object item) {
+      return delegate.getBoundsProvider(item);
+    }
+
+    @Override
+    public IVisualCreator getVisualCreator(Object item) {
+      return delegate.getVisualCreator(item);
     }
   }
 
@@ -369,6 +435,58 @@ final class SwingGraphView implements AutoCloseable {
     return item instanceof ILabel && item.getTag() instanceof Direction;
   }
 
+  String queryToolTip(IModelItem item, double zoom) {
+    if (!isExpansionCount(item)) {
+      return toolTip(item, zoom);
+    }
+    var label = (ILabel) item;
+    if (!(label.getOwner() instanceof INode)) {
+      return toolTip(item, zoom);
+    }
+    var owner = (INode) label.getOwner();
+    boolean incoming = item.getTag() == Direction.PARENTS;
+    var titles = new LinkedHashSet<String>();
+    for (var edge : incoming ? master.inEdgesAt(owner) : master.outEdgesAt(owner)) {
+      var other = incoming ? edge.getSourceNode() : edge.getTargetNode();
+      if (visible.contains(other)) {
+        continue;
+      }
+      var node = other.getTag();
+      if (node instanceof CombinedViewNode) {
+        var combined = (CombinedViewNode) node;
+        addHiddenTitle(titles, combined.getRawNode(ESide.PRIMARY));
+        addHiddenTitle(titles, combined.getRawNode(ESide.SECONDARY));
+      } else if (node instanceof SingleViewNode) {
+        addHiddenTitle(titles, (SingleViewNode) node);
+      }
+      if (titles.size() > 25) {
+        break;
+      }
+    }
+    if (titles.isEmpty()) {
+      return toolTip(item, zoom);
+    }
+    var text = new StringJoiner("<br>");
+    text.add(HtmlEscapers.htmlEscaper().escape(toolTip(item, zoom)));
+    titles.stream()
+        .limit(25)
+        .map(title -> title.length() > 120 ? title.substring(0, 117) + "..." : title)
+        .map(HtmlEscapers.htmlEscaper()::escape)
+        .forEach(text::add);
+    if (titles.size() > 25) {
+      text.add("...");
+    }
+    return "<html>" + text + "</html>";
+  }
+
+  private static void addHiddenTitle(Set<String> titles, SingleViewNode node) {
+    if (node instanceof RawFunction) {
+      titles.add("F: " + ((RawFunction) node).getName());
+    } else if (node instanceof RawBasicBlock) {
+      titles.add("B: " + node.getAddress().toHexString());
+    }
+  }
+
   static String toolTip(IModelItem item, double zoom) {
     if (isExpansionCount(item)) {
       return ((ILabel) item).getText()
@@ -378,7 +496,7 @@ final class SwingGraphView implements AutoCloseable {
     if (owner instanceof INode && zoom < 0.3) {
       return "<html>" + nodePreview((INode) owner) + "</html>";
     }
-    if (owner instanceof IEdge && zoom < 0.2) {
+    if (owner instanceof IEdge) {
       var edge = (IEdge) owner;
       return "<html>"
           + nodePreview(edge.getSourceNode())
@@ -524,6 +642,9 @@ final class SwingGraphView implements AutoCloseable {
       return;
     }
     var tree = canvas.getRenderTree();
+    var hover = ((SwingGraphInputMode) canvas.getInputMode()).getItemHoverInputMode();
+    var items = GraphItemTypes.NODE.or(GraphItemTypes.EDGE).or(GraphItemTypes.LABEL);
+    hover.setHoverItems(draw ? items.or(GraphItemTypes.BEND) : items);
     if (draw) {
       // Keep markers in world space but outside the graph bounds used for fitting.
       bendMarkers = tree.createElement(tree.getForegroundGroup(), this::paintBends);
@@ -535,6 +656,9 @@ final class SwingGraphView implements AutoCloseable {
   }
 
   private void paintBends(IRenderContext context, Graphics2D graphics) {
+    if (context.getZoom() < .2) {
+      return;
+    }
     var g = (Graphics2D) graphics.create();
     try {
       var marker = new Ellipse2D.Double();
@@ -563,6 +687,52 @@ final class SwingGraphView implements AutoCloseable {
     } finally {
       g.dispose();
     }
+  }
+
+  private void wheel(PointerEventArgs event) {
+    if (closed || event.isHandled() || !(event.getOriginalEvent() instanceof MouseWheelEvent)) {
+      return;
+    }
+    var wheel = (MouseWheelEvent) event.getOriginalEvent();
+    double units = wheel.getPreciseWheelRotation() * wheel.getScrollAmount();
+    if (units == 0 || visible.getNodes().size() == 0) {
+      return;
+    }
+    boolean zoom = canvas.getMouseWheelBehavior() == MouseWheelBehaviors.ZOOM;
+    if (zoom == wheel.isControlDown()) {
+      double step = 50 * units * canvas.getMouseWheelScrollFactor() / canvas.getZoom();
+      var origin = canvas.getViewPoint();
+      canvas.setViewPoint(
+          wheel.isAltDown()
+              ? new PointD(origin.getX() + step, origin.getY())
+              : new PointD(origin.getX(), origin.getY() + step));
+    } else {
+      var center = canvas.getCenter();
+      var anchor = event.getLocation();
+      var selected = canvas.getSelection().getNodes();
+      double step = canvas.getMouseWheelZoomFactor() - 1;
+      double factor = Math.pow(units < 0 ? 1 + step : Math.max(0, 1 - step), Math.abs(units));
+      double next =
+          Math.max(
+              canvas.getMinimumZoom(),
+              Math.min(SwingGraphViews.MAX_ZOOM, canvas.getZoom() * factor));
+      if (wheel.isShiftDown() && !selected.isEmpty()) {
+        var bounds = RectD.EMPTY;
+        for (var item : selected) {
+          bounds = RectD.add(bounds, item.getLayout().toRectD());
+        }
+        center = bounds.getCenter();
+      } else {
+        // Keep the world point under the cursor fixed when changing scale.
+        double ratio = canvas.getZoom() / next;
+        center =
+            new PointD(
+                anchor.getX() + (center.getX() - anchor.getX()) * ratio,
+                anchor.getY() + (center.getY() - anchor.getY()) * ratio);
+      }
+      canvas.zoomTo(next, center);
+    }
+    event.setHandled(true);
   }
 
   RectD graphBounds() {
@@ -940,7 +1110,19 @@ final class SwingGraphView implements AutoCloseable {
   private final class ModelListener extends ViewEdgeListenerAdapter implements IViewNodeListener {
     @Override
     public void changedSelection(IViewNode<?> node, boolean selected) {
-      reflect(nodes.get(node), selected);
+      var item = nodes.get(node);
+      reflect(item, selected);
+      if (visible.contains(item)) {
+        var manager = canvas.getGraphModelManager();
+        if (selected) {
+          manager.toFront(item);
+        }
+        for (var label : item.getLabels()) {
+          if (label.getTag() instanceof SearchLabelStyle.CodeLabel) {
+            manager.getRenderTreeElement(label).invalidate();
+          }
+        }
+      }
       if (nodeSelectionChanged != null) {
         nodeSelectionChanged.run();
       }
@@ -1088,6 +1270,7 @@ final class SwingGraphView implements AutoCloseable {
     setDrawBends(false);
     layoutRevision++;
     closed = true;
+    canvas.removeWheelListener(wheelListener);
     setTitle(null);
     nodeSelectionChanged = null;
     nodeVisibilityChanged = null;

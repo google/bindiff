@@ -54,6 +54,17 @@ final class BlockMatchEdit {
     this.graph = graph;
   }
 
+  // The same selection can contain a pair to split and two unrelated halves to join.
+  static List<RawCombinedBasicBlock> targets(List<RawCombinedBasicBlock> selected, boolean add) {
+    var targets = new ArrayList<RawCombinedBasicBlock>();
+    for (var block : selected) {
+      if ((block.getMatchState() == EMatchState.MATCHED) != add) {
+        targets.add(block);
+      }
+    }
+    return targets;
+  }
+
   static boolean accepts(final List<RawCombinedBasicBlock> selected, final boolean add) {
     if (selected == null || selected.isEmpty()) {
       return false;
@@ -201,6 +212,7 @@ final class BlockMatchEdit {
         }
       }
     }
+    GraphPresentation.colorizeFlowBorders(graph);
     return new BlockMatchEdit(match, graph);
   }
 
