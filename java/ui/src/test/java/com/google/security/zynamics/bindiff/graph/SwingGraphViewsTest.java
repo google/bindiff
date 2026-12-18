@@ -2890,6 +2890,76 @@ public final class SwingGraphViewsTest {
   }
 
   @Test
+  public void combinedRoutesKeepNestedBypassesOnTheOutsideOfTheirBranch() throws Exception {
+    runOnEdt(
+        () -> {
+          for (var side : ESide.values()) {
+            for (boolean bypassFirst : new boolean[] {true, false}) {
+              var entry = block(1, side);
+              var state =
+                  side == PRIMARY ? EMatchState.PRIMARY_UNMATCHED : EMatchState.SECONDRAY_UNMATCHED;
+              var fork = block(2, side).clone(state);
+              var step = block(3, side).clone(state);
+              var exit = block(4, side).clone(state);
+              var address = new CAddress(1);
+              var bypassJump = new RawJump(entry, exit, EJumpType.JUMP_FALSE);
+              var next = new RawJump(entry, fork, EJumpType.JUMP_TRUE);
+              var branch =
+                  new RawFlowGraph(
+                      address,
+                      "Nested",
+                      EFunctionType.NORMAL,
+                      List.of(entry, fork, step, exit),
+                      List.of(
+                          bypassFirst ? bypassJump : next,
+                          bypassFirst ? next : bypassJump,
+                          new RawJump(fork, step, EJumpType.JUMP_TRUE),
+                          new RawJump(fork, exit, EJumpType.JUMP_FALSE),
+                          new RawJump(step, exit, EJumpType.UNCONDITIONAL)),
+                      side);
+              var other = side == PRIMARY ? SECONDARY : PRIMARY;
+              var single =
+                  new RawFlowGraph(
+                      address,
+                      "Single",
+                      EFunctionType.NORMAL,
+                      List.of(block(1, other)),
+                      List.of(),
+                      other);
+              var match = match(1).withBasicBlockMatches(List.of(pair(1)));
+              var model =
+                  RawCombinedFlowGraphBuilder.buildRawCombinedFlowGraph(
+                      match, side == PRIMARY ? branch : single, side == PRIMARY ? single : branch);
+              try (var views = new SwingGraphViews(model, node -> "Block")) {
+                var settings = SwingSettingsTest.settings();
+                settings.setGraphSyncMode(EGraphSynchronization.SYNC);
+                var layout = settings.getLayoutSettings();
+                layout.setDefaultGraphLayout(EGraphLayout.HIERARCHICAL);
+                layout.setHierarchicOrientation(ELayoutOrientation.HORIZONTAL);
+                views.bind(settings);
+                views.layout(COMBINED_GRAPH);
+                var combined = views.view(COMBINED_GRAPH);
+                var jumps = model.getEdges();
+                var bypass = combined.edge(jumps.get(bypassFirst ? 0 : 1));
+                var continuation = combined.edge(jumps.get(bypassFirst ? 1 : 0));
+                int sign = side == PRIMARY ? 1 : -1;
+                check(
+                    sign * bypass.getSourcePort().getLocation().getY()
+                        > sign * continuation.getSourcePort().getLocation().getY(),
+                    side + " bypass leaves outside the continuing branch");
+                double outside = sign * bypass.getTargetPort().getLocation().getY();
+                for (var inner : jumps.subList(3, 5)) {
+                  check(
+                      outside > sign * combined.edge(inner).getTargetPort().getLocation().getY(),
+                      side + " bypass stays outside the inner paths at the exit");
+                }
+              }
+            }
+          }
+        });
+  }
+
+  @Test
   public void combinedRoutesPreserveOrderWithinOneSideOfAFanOut() throws Exception {
     runOnEdt(
         () -> {

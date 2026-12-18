@@ -15,8 +15,10 @@ package com.google.security.zynamics.bindiff.graph;
 import com.google.security.zynamics.bindiff.enums.EMatchState;
 import com.google.security.zynamics.bindiff.graph.edges.CombinedViewEdge;
 import com.google.security.zynamics.bindiff.graph.nodes.CombinedViewNode;
+import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedBasicBlock;
 import com.yworks.yfiles.geometry.PointD;
 import com.yworks.yfiles.graph.IEdge;
+import com.yworks.yfiles.graph.IGraph;
 import com.yworks.yfiles.graph.INode;
 import com.yworks.yfiles.layout.EdgePortCandidates;
 import com.yworks.yfiles.layout.LayoutGraphAdapter;
@@ -53,9 +55,69 @@ final class CombinedPortSelector extends PortCandidateSelector {
         targets.put(edge, candidates(edge, edge.getTargetNode(), horizontal));
       }
     }
+    if (horizontal) {
+      for (var exit : graph.getNodes()) {
+        var bypass = outerBypass(graph, exit);
+        if (bypass == null) {
+          continue;
+        }
+        // Order the entire bypass at the join. Swapping ports after sequencing would cross
+        // the inner paths. Layout order runs bottom to top for horizontal graphs.
+        var order = data.getSequenceConstraints();
+        var side = ((RawCombinedBasicBlock) exit.getTag()).getMatchState();
+        for (var inner : graph.inEdgesAt(exit)) {
+          if (inner == bypass || graph.outDegree(inner.getSourceNode()) != 2) {
+            continue;
+          }
+          // Parallel jumps to the same exit do not span a nested branch.
+          if (graph.outEdgesAt(inner.getSourceNode()).stream()
+              .allMatch(jump -> jump.getTargetNode() == exit)) {
+            continue;
+          }
+          if (side == EMatchState.PRIMARY_UNMATCHED) {
+            order.placeEdgeBeforeEdge(bypass, inner);
+          } else {
+            order.placeEdgeBeforeEdge(inner, bypass);
+          }
+        }
+      }
+    }
     data.getPorts().setSourcePortCandidates(sources);
     data.getPorts().setTargetPortCandidates(targets);
     adapter.applyLayoutData(data);
+  }
+
+  // A matched entry can jump directly to a one-sided exit shared by several inner paths.
+  private static IEdge outerBypass(IGraph graph, INode exit) {
+    if (!(exit.getTag() instanceof RawCombinedBasicBlock)
+        || graph.outDegree(exit) != 0
+        || graph.inDegree(exit) < 3) {
+      return null;
+    }
+    var side = ((RawCombinedBasicBlock) exit.getTag()).getMatchState();
+    if (side == EMatchState.MATCHED) {
+      return null;
+    }
+    IEdge bypass = null;
+    for (var edge : graph.inEdgesAt(exit)) {
+      var source = edge.getSourceNode();
+      if (graph.inDegree(source) != 0) {
+        continue;
+      }
+      if (bypass != null
+          || graph.outDegree(source) != 2
+          || ((CombinedViewNode) source.getTag()).getMatchState() != EMatchState.MATCHED) {
+        return null;
+      }
+      // A mixed-side split already has distinct source bands.
+      for (var jump : graph.outEdgesAt(source)) {
+        if (((CombinedViewEdge<?>) jump.getTag()).getMatchState() != side) {
+          return null;
+        }
+      }
+      bypass = edge;
+    }
+    return bypass;
   }
 
   private static EdgePortCandidates candidates(IEdge edge, INode node, boolean horizontal) {
