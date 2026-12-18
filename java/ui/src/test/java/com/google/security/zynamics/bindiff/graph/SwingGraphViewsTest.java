@@ -2062,7 +2062,28 @@ public final class SwingGraphViewsTest {
     }
   }
 
+  private static void dispatchOverviewShortcut(JMenuItem item) {
+    var key = KeyStroke.getKeyStroke(KeyEvent.VK_F11, 0);
+    check(key.equals(item.getAccelerator()), "F11 without modifiers");
+    var actionKey = item.getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW).get(key);
+    var action = item.getActionMap().get(actionKey);
+    check(actionKey != null && action != null, "menu accelerator input/action mapping");
+    check(
+        SwingUtilities.notifyAction(
+            action,
+            key,
+            new KeyEvent(
+                item, KeyEvent.KEY_PRESSED, 1L, 0, key.getKeyCode(), KeyEvent.CHAR_UNDEFINED),
+            item,
+            key.getModifiers()),
+        "menu accelerator action dispatch");
+  }
+
   private static void checkWindowMenu(SwingGraphTab tab) {
+    check(
+        tab.getParent() instanceof JTabbedPane
+            && ((JTabbedPane) tab.getParent()).getSelectedComponent() == tab,
+        "window shortcut belongs to selected graph tab");
     var menu = menu(tab, "Window");
     check(menu != null && "Window".equals(menu.getText()), "window menu in application");
     var split = (JSplitPane) tab.getNormalViewPanel().getComponent(0);
@@ -2117,12 +2138,18 @@ public final class SwingGraphViewsTest {
     check(Math.abs(primary.getWidth() - width) <= 1, "reset restores both");
     var sidebar = primary.getMainSplitter().getLeftComponent();
     var other = secondary.getMainSplitter().getRightComponent();
-    overviews.doClick(0);
+    dispatchOverviewShortcut(overviews);
     arrange(tab);
     check(sidebar.getWidth() == 0 && other.getWidth() == 0, "show graphs only");
-    overviews.doClick(0);
+    dispatchOverviewShortcut(overviews);
     arrange(tab);
     check(sidebar.getWidth() > 0 && other.getWidth() > 0, "restore both overviews");
+    overviews.doClick(0);
+    arrange(tab);
+    check(sidebar.getWidth() == 0 && other.getWidth() == 0, "menu hides both overviews");
+    overviews.doClick(0);
+    arrange(tab);
+    check(sidebar.getWidth() > 0 && other.getWidth() > 0, "menu restores both overviews");
     var toolbar =
         (JToolBar) ((BorderLayout) tab.getLayout()).getLayoutComponent(BorderLayout.NORTH);
     var modes = (JToolBar) toolbar.getComponent(0);
@@ -2132,11 +2159,14 @@ public final class SwingGraphViewsTest {
         !showPrimary.isEnabled() && !showSecondary.isEnabled(),
         "no split controls in combined view");
     var combined = (GraphPanelLayout) tab.getCombinedViewPanel().getComponent(0);
-    overviews.doClick(0);
+    dispatchOverviewShortcut(overviews);
     arrange(tab);
     check(
         combined.getMainSplitter().getLeftComponent().getWidth() == 0 && sidebar.getWidth() > 0,
         "toggle combined only");
+    dispatchOverviewShortcut(overviews);
+    arrange(tab);
+    check(combined.getMainSplitter().getLeftComponent().getWidth() > 0, "toggle combined back");
     reset.doClick(0);
     arrange(tab);
     check(combined.getMainSplitter().getLeftComponent().getWidth() > 0, "reset combined");
@@ -2852,13 +2882,130 @@ public final class SwingGraphViewsTest {
                   Math.abs(target - expectedTarget[i] / 3.0) < .0001,
                   "target region for edge " + i + ": " + target);
             }
-            check(
-                !combined
-                    .edge(edges.get(0))
-                    .getSourcePort()
-                    .getLocation()
-                    .equals(combined.edge(edges.get(3)).getSourcePort().getLocation()),
-                "parallel ports are distinct");
+            var paired = combined.edge(edges.get(0)).getSourcePort().getLocation();
+            var separate = combined.edge(edges.get(3)).getSourcePort().getLocation();
+            check(paired.getY() < separate.getY(), "paired links stay near the shared band");
+          }
+        });
+  }
+
+  @Test
+  public void combinedRoutesPreserveOrderWithinOneSideOfAFanOut() throws Exception {
+    runOnEdt(
+        () -> {
+          var root = new RawCombinedFunction(function(1, PRIMARY), function(1, SECONDARY));
+          var nodes = new ArrayList<RawCombinedFunction>();
+          nodes.add(root);
+          var calls = new ArrayList<RawCombinedCall>();
+          for (int i = 2; i <= 4; i++) {
+            var leaf = new RawCombinedFunction(function(i, PRIMARY), function(i, SECONDARY));
+            nodes.add(leaf);
+            var call =
+                new RawCall(
+                    root.getRawNode(PRIMARY), leaf.getRawNode(PRIMARY), new CAddress(i), PRIMARY);
+            calls.add(new RawCombinedCall(root, leaf, call, null));
+          }
+          var model = new RawCombinedCallGraph(nodes, calls);
+          try (var views = new SwingGraphViews(model, node -> node.getAddress().toHexString())) {
+            var settings = SwingSettingsTest.settings();
+            settings.setGraphSyncMode(EGraphSynchronization.SYNC);
+            settings.getLayoutSettings().setDefaultGraphLayout(EGraphLayout.HIERARCHICAL);
+            settings.getLayoutSettings().setHierarchicOrientation(ELayoutOrientation.HORIZONTAL);
+            views.bind(settings);
+            views.layout(COMBINED_GRAPH);
+            var combined = views.view(COMBINED_GRAPH);
+            var ports = new TreeMap<Double, Double>();
+            for (var call : calls) {
+              var edge = combined.edge(call);
+              ports.put(
+                  edge.getTargetNode().getLayout().getCenter().getY(),
+                  edge.getSourcePort().getLocation().getY());
+            }
+            check(ports.size() == calls.size(), "distinct destinations");
+            double previous = Double.NEGATIVE_INFINITY;
+            for (double port : ports.values()) {
+              check(port > previous, "ports follow destination order within the primary band");
+              previous = port;
+            }
+          }
+        });
+  }
+
+  @Test
+  public void combinedRoutesShareSlotsWithReversedEdges() throws Exception {
+    runOnEdt(
+        () -> {
+          var a = new RawCombinedFunction(function(1, PRIMARY), function(1, SECONDARY));
+          var b = new RawCombinedFunction(function(2, PRIMARY), function(2, SECONDARY));
+          var c = new RawCombinedFunction(function(3, PRIMARY), function(3, SECONDARY));
+          var calls = new ArrayList<RawCombinedCall>();
+          for (var from : List.of(a, b, c)) {
+            var to = from == a ? b : from == b ? c : a;
+            for (var side : ESide.values()) {
+              var call =
+                  new RawCall(
+                      from.getRawNode(side), to.getRawNode(side), new CAddress(calls.size()), side);
+              calls.add(
+                  new RawCombinedCall(
+                      from, to, side == PRIMARY ? call : null, side == SECONDARY ? call : null));
+            }
+          }
+          var model = new RawCombinedCallGraph(List.of(a, b, c), calls);
+          try (var views = new SwingGraphViews(model, node -> node.getAddress().toHexString())) {
+            var settings = SwingSettingsTest.settings();
+            settings.setGraphSyncMode(EGraphSynchronization.SYNC);
+            var layout = settings.getLayoutSettings();
+            layout.setDefaultGraphLayout(EGraphLayout.HIERARCHICAL);
+            views.bind(settings);
+            var combined = views.view(COMBINED_GRAPH);
+            for (var orientation : ELayoutOrientation.values()) {
+              layout.setHierarchicOrientation(orientation);
+              views.layout(COMBINED_GRAPH);
+              boolean horizontal = orientation == ELayoutOrientation.HORIZONTAL;
+              int sharedSides = 0;
+              for (var node : combined.canvas.getGraph().getNodes()) {
+                var box = node.getLayout();
+                var before = new ArrayList<Double>();
+                var after = new ArrayList<Double>();
+                for (var edge : combined.canvas.getGraph().edgesAt(node)) {
+                  var port =
+                      edge.getSourceNode() == node ? edge.getSourcePort() : edge.getTargetPort();
+                  var point = port.getLocation();
+                  double offset =
+                      horizontal
+                          ? (point.getY() - box.getCenter().getY()) / box.getHeight()
+                          : (point.getX() - box.getCenter().getX()) / box.getWidth();
+                  double side =
+                      horizontal
+                          ? (point.getX() - box.getCenter().getX()) / box.getWidth()
+                          : (point.getY() - box.getCenter().getY()) / box.getHeight();
+                  check(Math.abs(Math.abs(side) - .5) < .001, "port is on the layer-facing side");
+                  boolean reversed = (edge.getSourceNode() == node) != (side > 0);
+                  if (horizontal && reversed) {
+                    var call = (RawCombinedCall) edge.getTag();
+                    double expected = call.getPrimaryEdge() != null ? 7.0 / 18 : -7.0 / 18;
+                    check(Math.abs(offset - expected) < .001, "back edges use the outside slots");
+                  }
+                  (side > 0 ? after : before).add(offset);
+                }
+                // Both ends of the reversed edge share a face with a forward edge.
+                var offsets = before.isEmpty() ? after : before;
+                if (offsets.size() == 4) {
+                  offsets.sort(null);
+                  double[] expected =
+                      horizontal
+                          ? new double[] {-7.0 / 18, -5.0 / 18, 5.0 / 18, 7.0 / 18}
+                          : new double[] {-.1, -1.0 / 30, 1.0 / 30, .1};
+                  for (int i = 0; i < expected.length; i++) {
+                    check(
+                        Math.abs(offsets.get(i) - expected[i]) < .001,
+                        orientation + " separate shared ports: " + offsets);
+                  }
+                  sharedSides++;
+                }
+              }
+              check(sharedSides == 2, "cycle has two shared sides");
+            }
           }
         });
   }

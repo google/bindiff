@@ -54,7 +54,7 @@ in its offline environment. The local checks do not verify this setup.
 
 Require Gradle's `BUILD SUCCESSFUL` and check the
 [UI tests](ui/src/test/java/com/google/security/zynamics/bindiff/graph/SwingGraphViewsTest.java)
-in `java/ui/build/reports/tests/test/index.html`. Expect 122 test methods and
+in `java/ui/build/reports/tests/test/index.html`. Expect 125 test methods and
 no failures. GraphImageWriteTest's symbolic link case requires permission to
 create a link. If the OS denies it, rerun that suite on a filesystem with
 link support. Investigate any other skip. Stop on any SDK or licensing error.
@@ -242,7 +242,10 @@ The offscreen checks exercise:
   With synchronized horizontal hierarchical layout, check the combined
   graph's paired nodes: primary-only links use the lower third, shared
   links the middle and secondary-only links the upper third. Compare both
-  ends of parallel links, a reverse link and a one-sided node. Self-loops
+  ends of parallel links, a reverse link and a one-sided node. A reversed
+  edge sharing a face with a forward edge must get a distinct port. Check
+  that ordinary branches follow the order of their destinations. In
+  vertical layouts the non-loop ports share the middle third. Self-loops
   use the native router. Exact bends and order need not match the old SDK.
   Initial layout from the project loaders runs on a detached graph on the
   loader thread. Check the resulting node rectangles and edge routes against
@@ -266,7 +269,7 @@ The offscreen checks exercise:
   before calculation finishes. Check that both independent panes update
   and only the latest result is applied.
   Run the focused tests with
-  `gradle -p java :ui:test --tests '*SwingGraphViewsTest.*Layout*' --tests '*SwingGraphViewsTest.horizontalCombined*' --tests '*SwingGraphViewsTest.cameraNavigation*'`.
+  `gradle -p java :ui:test --tests '*SwingGraphViewsTest.*Layout*' --tests '*SwingGraphViewsTest.*ombinedRoutes*' --tests '*SwingGraphViewsTest.cameraNavigation*'`.
 - Compare a dense graph with 999, 1,000, 3,000 and 3,001 visible edges.
   The overview hides edges at 1,000. The main canvas hides edges above
   3,000 only below 10% zoom. Check bend markers at 20% and text at 30%,
