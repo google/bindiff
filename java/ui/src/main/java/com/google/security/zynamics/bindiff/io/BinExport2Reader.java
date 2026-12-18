@@ -322,6 +322,7 @@ public class BinExport2Reader {
     final ImmutableList<BinExport2.Comment> instructionComments =
         instruction.getCommentIndexList().stream()
             .map(proto::getComment)
+            .filter(Comment::hasOperandExpressionIndex)
             .collect(toImmutableList());
     for (int i = 0; i < instruction.getOperandIndexCount(); i++) {
       final BinExport2.Operand operand = proto.getOperand(instruction.getOperandIndex(i));

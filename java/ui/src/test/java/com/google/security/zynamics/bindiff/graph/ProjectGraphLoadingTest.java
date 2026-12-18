@@ -41,6 +41,7 @@ import com.google.security.zynamics.zylib.general.Triple;
 import com.google.security.zynamics.zylib.gui.ProgressDialogs.CEndlessHelperThread;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.DriverManager;
 import java.util.LinkedHashSet;
@@ -128,6 +129,38 @@ public final class ProjectGraphLoadingTest {
     var addresses = new LinkedHashSet<Triple<Diff, IAddress, IAddress>>();
     addresses.add(Triple.make(diff, primary, secondary));
     load(new FlowGraphViewLoader(tabs, workspace.getWorkspaceFile(), addresses));
+  }
+
+  @Test
+  public void instructionCommentDoesNotReplaceTheFirstOperandExpression() throws Exception {
+    var diff = createDiff();
+    var file = diff.getExportFile(PRIMARY).toPath();
+    var export = BinExport2.parseFrom(Files.readAllBytes(file)).toBuilder();
+    export.addExpressionBuilder().setType(BinExport2.Expression.Type.IMMEDIATE_INT).setImmediate(7);
+    export.addOperandBuilder().addExpressionIndex(0);
+    export.addStringTable("line note").addStringTable("namedValue");
+    export.addCommentBuilder().setInstructionIndex(0).setStringTableIndex(0);
+    export
+        .addCommentBuilder()
+        .setInstructionIndex(0)
+        .setInstructionOperandIndex(0)
+        .setOperandExpressionIndex(0)
+        .setStringTableIndex(1);
+    export.getInstructionBuilder(0).addOperandIndex(0).addCommentIndex(0).addCommentIndex(1);
+    Files.write(file, export.build().toByteArray());
+
+    try {
+      new DiffLoader(new LinkedHashSet<>(List.of(diff))).execute();
+      var address = new CAddress(1);
+      var flow = DiffLoader.loadRawFlowGraph(null, diff, address, PRIMARY);
+      var instruction = flow.getBasicBlock(address).getInstruction(address);
+      assertEquals("line note", instruction.getComments().get(0).getText());
+      var operands = new String(instruction.getOperands(), StandardCharsets.UTF_8);
+      assertTrue(operands.endsWith("namedValue"));
+      assertFalse(operands.contains("line note"));
+    } finally {
+      diff.closeDiff();
+    }
   }
 
   @Test
