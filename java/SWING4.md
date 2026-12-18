@@ -54,7 +54,7 @@ in its offline environment. The local checks do not verify this setup.
 
 Require Gradle's `BUILD SUCCESSFUL` and check the
 [UI tests](ui/src/test/java/com/google/security/zynamics/bindiff/graph/SwingGraphViewsTest.java)
-in `java/ui/build/reports/tests/test/index.html`. Expect 126 test methods and
+in `java/ui/build/reports/tests/test/index.html`. Expect 127 test methods and
 no failures. GraphImageWriteTest's symbolic link case requires permission to
 create a link. If the OS denies it, rerun that suite on a filesystem with
 link support. Investigate any other skip. Stop on any SDK or licensing error.
@@ -248,8 +248,12 @@ The offscreen checks exercise:
   nested jumps to a one-sided exit, check that the outer branch from the
   matched entry stays outside the inner branches at both ends. Repeat
   with the sides exchanged and the jumps inserted in reverse order.
-  In vertical layouts the non-loop ports share the middle third. Self-loops
-  use the native router. Exact bends and order need not match the old SDK.
+  For a matched block linked in both directions to a one-sided neighbor,
+  check that the two jumps keep their relative order at both ends, even
+  with a third block on a parallel path. A self-loop should clear both
+  jumps above the block. Repeat with orthogonal routing.
+  In vertical layouts the non-loop ports share the middle third. Exact bends
+  and order need not match the old SDK.
   Initial layout from the project loaders runs on a detached graph on the
   loader thread. Check the resulting node rectangles and edge routes against
   synchronous layout in both synchronization modes. Close a tab or change a

@@ -53,6 +53,10 @@ final class CombinedPortSelector extends PortCandidateSelector {
       if (edge.getSourceNode() != edge.getTargetNode()) {
         sources.put(edge, candidates(edge, edge.getSourceNode(), horizontal));
         targets.put(edge, candidates(edge, edge.getTargetNode(), horizontal));
+      } else if (horizontal) {
+        // Leave the left and right faces to ordinary links, including reversed jumps.
+        sources.put(edge, new EdgePortCandidates().addFreeCandidate(PortSides.TOP));
+        targets.put(edge, new EdgePortCandidates().addFreeCandidate(PortSides.TOP));
       }
     }
     if (horizontal) {
@@ -163,6 +167,24 @@ final class CombinedPortSelector extends PortCandidateSelector {
     }
   }
 
+  // Long jumps are split at layer boundaries. Compare the original neighbors,
+  // not the intermediate nodes on each route.
+  private static boolean hasReciprocalLinks(
+      List<Edge> edges, Node node, HierarchicalLayoutContext context) {
+    var directions = new IdentityHashMap<Node, Boolean>();
+    for (var edge : edges) {
+      var data = context.getEdgeContext(edge);
+      var original = data.getAssociatedEdge();
+      var neighbor = (original == null ? edge : original).opposite(node);
+      boolean reversed = data.isReversed();
+      var previous = directions.put(neighbor, reversed);
+      if (previous != null && previous != reversed) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static void distribute(Node node, HierarchicalLayoutContext context, boolean source) {
     var side = source ? PortSides.BOTTOM : PortSides.TOP;
     var groups = new HashMap<Integer, List<Edge>>();
@@ -193,11 +215,11 @@ final class CombinedPortSelector extends PortCandidateSelector {
           if (edges.size() < 2) {
             return;
           }
-          // Mirror the priority of back edges and shared links, not the destination
-          // order within each group. Reversing both crosses ordinary fan-out edges.
-          if (region == 0) {
+          // Moving a return edge to the outside at only one end crosses its forward link.
+          if (region == 0 || hasReciprocalLinks(edges, node, context)) {
             edges.sort(sequence);
           } else {
+            // Mirror the priority of back edges and shared links, not destination order.
             Comparator<Edge> reversed =
                 Comparator.comparing(edge -> context.getEdgeContext(edge).isReversed());
             var order = reversed.thenComparing(edge -> !shared.contains(edge.opposite(node)));

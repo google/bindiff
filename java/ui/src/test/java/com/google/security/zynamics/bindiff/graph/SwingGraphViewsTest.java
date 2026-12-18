@@ -174,6 +174,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.GregorianCalendar;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -2996,6 +2997,93 @@ public final class SwingGraphViewsTest {
             for (double port : ports.values()) {
               check(port > previous, "ports follow destination order within the primary band");
               previous = port;
+            }
+          }
+        });
+  }
+
+  @Test
+  public void combinedRoutesKeepReturnPathsClearOfTheForwardJump() throws Exception {
+    runOnEdt(
+        () -> {
+          for (var side : ESide.values()) {
+            for (boolean forwardFirst : new boolean[] {true, false}) {
+              for (boolean detour : new boolean[] {false, true}) {
+                var a = block(1, side);
+                var state =
+                    side == PRIMARY
+                        ? EMatchState.PRIMARY_UNMATCHED
+                        : EMatchState.SECONDRAY_UNMATCHED;
+                var b = block(2, side).clone(state);
+                var forward =
+                    new RawJump(a, b, detour ? EJumpType.JUMP_TRUE : EJumpType.UNCONDITIONAL);
+                var back = new RawJump(b, a, EJumpType.UNCONDITIONAL);
+                var address = new CAddress(1);
+                var blocks = new ArrayList<>(List.of(a, b));
+                var paths =
+                    new ArrayList<>(forwardFirst ? List.of(forward, back) : List.of(back, forward));
+                if (detour) {
+                  var c = block(3, side).clone(state);
+                  blocks.add(c);
+                  paths.add(new RawJump(a, c, EJumpType.JUMP_FALSE));
+                  paths.add(new RawJump(c, b, EJumpType.UNCONDITIONAL));
+                }
+                var branch =
+                    new RawFlowGraph(address, "Pair", EFunctionType.NORMAL, blocks, paths, side);
+                var other = side == PRIMARY ? SECONDARY : PRIMARY;
+                var single = block(1, other);
+                var selfJump = new RawJump(single, single, EJumpType.UNCONDITIONAL);
+                var loop =
+                    new RawFlowGraph(
+                        address,
+                        "Loop",
+                        EFunctionType.NORMAL,
+                        List.of(single),
+                        List.of(selfJump),
+                        other);
+                var model =
+                    RawCombinedFlowGraphBuilder.buildRawCombinedFlowGraph(
+                        match(1).withBasicBlockMatches(List.of(pair(1))),
+                        side == PRIMARY ? branch : loop,
+                        side == PRIMARY ? loop : branch);
+                try (var views = new SwingGraphViews(model, node -> "Block")) {
+                  var settings = SwingSettingsTest.settings();
+                  settings.setGraphSyncMode(EGraphSynchronization.SYNC);
+                  var layout = settings.getLayoutSettings();
+                  layout.setDefaultGraphLayout(EGraphLayout.HIERARCHICAL);
+                  layout.setHierarchicOrientation(ELayoutOrientation.HORIZONTAL);
+                  views.bind(settings);
+                  var combined = views.view(COMBINED_GRAPH);
+                  var jumps = new IdentityHashMap<RawJump, IEdge>();
+                  for (var jump : model.getEdges()) {
+                    jumps.put(
+                        jump.getPrimaryEdge() != null
+                            ? jump.getPrimaryEdge()
+                            : jump.getSecondaryEdge(),
+                        combined.edge(jump));
+                  }
+                  var first = jumps.get(forward);
+                  var second = jumps.get(back);
+                  var self = jumps.get(selfJump);
+                  for (boolean orthogonal : new boolean[] {false, true}) {
+                    layout.setHierarchicalOrthogonalEdgeRouting(orthogonal);
+                    views.layout(COMBINED_GRAPH);
+                    double left =
+                        first.getSourcePort().getLocation().getY()
+                            - second.getTargetPort().getLocation().getY();
+                    double right =
+                        first.getTargetPort().getLocation().getY()
+                            - second.getSourcePort().getLocation().getY();
+                    check(left * right > 0, side + " reciprocal jumps keep their relative order");
+                    var box = self.getSourceNode().getLayout();
+                    var points = route(self);
+                    check(
+                        points.stream().allMatch(p -> p.getY() <= box.getY() + 0.001)
+                            && points.stream().anyMatch(p -> p.getY() < box.getY() - 0.001),
+                        side + " loop stays above the block and clear of ordinary ports");
+                  }
+                }
+              }
             }
           }
         });
