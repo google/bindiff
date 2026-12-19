@@ -162,6 +162,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
+import java.awt.geom.Line2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.MultiResolutionImage;
 import java.io.File;
@@ -2953,6 +2954,61 @@ public final class SwingGraphViewsTest {
                   check(
                       outside > sign * combined.edge(inner).getTargetPort().getLocation().getY(),
                       side + " bypass stays outside the inner paths at the exit");
+                }
+              }
+            }
+          }
+        });
+  }
+
+  @Test
+  public void combinedRoutesOrderBranchesBySideAtSplitsAndJoins() throws Exception {
+    runOnEdt(
+        () -> {
+          for (boolean join : new boolean[] {false, true}) {
+            for (var order : List.of(List.of(PRIMARY, SECONDARY), List.of(SECONDARY, PRIMARY))) {
+              var root = new RawCombinedFunction(function(1, PRIMARY), function(1, SECONDARY));
+              var nodes = new ArrayList<RawCombinedFunction>();
+              nodes.add(root);
+              var calls = new ArrayList<RawCombinedCall>();
+              for (var side : order) {
+                int i = nodes.size() + 1;
+                var leaf = new RawCombinedFunction(function(i, PRIMARY), function(i, SECONDARY));
+                nodes.add(leaf);
+                var from = join ? leaf : root;
+                var to = join ? root : leaf;
+                var call =
+                    new RawCall(from.getRawNode(side), to.getRawNode(side), new CAddress(i), side);
+                calls.add(
+                    new RawCombinedCall(
+                        from, to, side == PRIMARY ? call : null, side == SECONDARY ? call : null));
+              }
+              var model = new RawCombinedCallGraph(nodes, calls);
+              try (var views =
+                  new SwingGraphViews(model, node -> node.getAddress().toHexString())) {
+                var settings = SwingSettingsTest.settings();
+                settings.setGraphSyncMode(EGraphSynchronization.SYNC);
+                var layout = settings.getLayoutSettings();
+                layout.setDefaultGraphLayout(EGraphLayout.HIERARCHICAL);
+                layout.setHierarchicOrientation(ELayoutOrientation.HORIZONTAL);
+                views.bind(settings);
+                var combined = views.view(COMBINED_GRAPH);
+                for (boolean orthogonal : new boolean[] {false, true}) {
+                  layout.setHierarchicalOrthogonalEdgeRouting(orthogonal);
+                  views.layout(COMBINED_GRAPH);
+                  var a = route(combined.edge(calls.get(0)));
+                  var b = route(combined.edge(calls.get(1)));
+                  for (int i = 1; i < a.size(); i++) {
+                    for (int j = 1; j < b.size(); j++) {
+                      check(
+                          !Line2D.linesIntersect(
+                              a.get(i - 1).getX(), a.get(i - 1).getY(),
+                              a.get(i).getX(), a.get(i).getY(),
+                              b.get(j - 1).getX(), b.get(j - 1).getY(),
+                              b.get(j).getX(), b.get(j).getY()),
+                          "crossing at " + (join ? "join" : "split") + " in " + order);
+                    }
+                  }
                 }
               }
             }

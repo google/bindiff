@@ -31,10 +31,10 @@ import com.yworks.yfiles.layout.graph.LayoutGraph;
 import com.yworks.yfiles.layout.graph.Node;
 import com.yworks.yfiles.layout.hierarchical.HierarchicalLayout;
 import com.yworks.yfiles.layout.hierarchical.HierarchicalLayoutContext;
+import com.yworks.yfiles.layout.hierarchical.HierarchicalLayoutEdgeContext;
 import com.yworks.yfiles.layout.hierarchical.HierarchicalLayoutNodeType;
 import com.yworks.yfiles.layout.hierarchical.PortCandidateSelector;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -42,6 +42,12 @@ import java.util.List;
 
 /** Spaces combined edges on their actual node face after the layout resolves back edges. */
 final class CombinedPortSelector extends PortCandidateSelector {
+  private final boolean horizontal;
+
+  private CombinedPortSelector(boolean horizontal) {
+    this.horizontal = horizontal;
+  }
+
   static void configure(LayoutGraphAdapter adapter, HierarchicalLayout layout) {
     boolean horizontal = layout.getLayoutOrientation() == LayoutOrientation.LEFT_TO_RIGHT;
     // Read the live model on the EDT, before handing off the detached layout.
@@ -149,10 +155,57 @@ final class CombinedPortSelector extends PortCandidateSelector {
     var core = layout.getCore();
     var previous = core.getPortCandidateSelector();
     try {
-      core.setPortCandidateSelector(new CombinedPortSelector());
+      core.setPortCandidateSelector(
+          new CombinedPortSelector(
+              layout.getLayoutOrientation() == LayoutOrientation.LEFT_TO_RIGHT));
       layout.applyLayout(graph);
     } finally {
       core.setPortCandidateSelector(previous);
+    }
+  }
+
+  @Override
+  public void selectAfterLayering(LayoutGraph graph, HierarchicalLayoutContext context) {
+    super.selectAfterLayering(graph, context);
+    if (!horizontal) {
+      return;
+    }
+    // The sequencer needs the primary and secondary offsets before it orders branches.
+    // At this stage horizontal layouts have been rotated to run from top to bottom.
+    for (var edge : graph.getEdges()) {
+      var data = context.getEdgeContext(edge);
+      int from = context.getNodeContext(edge.source()).getLayer();
+      int to = context.getNodeContext(edge.target()).getLayer();
+      if (from < 0 || to < 0 || from == to) {
+        continue;
+      }
+      selectBand(edge, data, true, from < to ? PortSides.BOTTOM : PortSides.TOP);
+      selectBand(edge, data, false, from < to ? PortSides.TOP : PortSides.BOTTOM);
+    }
+  }
+
+  private static void selectBand(
+      Edge edge, HierarchicalLayoutEdgeContext data, boolean source, PortSides side) {
+    var candidates = source ? data.getSourcePortCandidates() : data.getTargetPortCandidates();
+    if (candidates == null) {
+      return;
+    }
+    for (var port : candidates.getCandidates()) {
+      if (port.getType() == PortCandidateType.FIXED_OFFSET && port.isOnSide(side)) {
+        setPort(edge, data, source, port);
+        return;
+      }
+    }
+  }
+
+  private static void setPort(
+      Edge edge, HierarchicalLayoutEdgeContext data, boolean source, LayoutPortCandidate port) {
+    if (source) {
+      data.setSelectedSourcePortCandidate(port);
+      edge.setSourcePortOffset(port.getOffset());
+    } else {
+      data.setSelectedTargetPortCandidate(port);
+      edge.setTargetPortOffset(port.getOffset());
     }
   }
 
@@ -167,24 +220,6 @@ final class CombinedPortSelector extends PortCandidateSelector {
     }
   }
 
-  // Long jumps are split at layer boundaries. Compare the original neighbors,
-  // not the intermediate nodes on each route.
-  private static boolean hasReciprocalLinks(
-      List<Edge> edges, Node node, HierarchicalLayoutContext context) {
-    var directions = new IdentityHashMap<Node, Boolean>();
-    for (var edge : edges) {
-      var data = context.getEdgeContext(edge);
-      var original = data.getAssociatedEdge();
-      var neighbor = (original == null ? edge : original).opposite(node);
-      boolean reversed = data.isReversed();
-      var previous = directions.put(neighbor, reversed);
-      if (previous != null && previous != reversed) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private static void distribute(Node node, HierarchicalLayoutContext context, boolean source) {
     var side = source ? PortSides.BOTTOM : PortSides.TOP;
     var groups = new HashMap<Integer, List<Edge>>();
@@ -193,7 +228,6 @@ final class CombinedPortSelector extends PortCandidateSelector {
       var port =
           source ? data.getSelectedSourcePortCandidate() : data.getSelectedTargetPortCandidate();
       if (port != null && port.getType() == PortCandidateType.FIXED_OFFSET && port.isOnSide(side)) {
-        // The layout engine rotates horizontal graphs into top-to-bottom coordinates.
         int region = (int) Math.signum(port.getOffset().getX());
         groups.computeIfAbsent(region, unused -> new ArrayList<>()).add(edge);
       }
@@ -203,41 +237,18 @@ final class CombinedPortSelector extends PortCandidateSelector {
     double y = node.getLayout().getHeight() / 2 * (source ? 1 : -1);
     Comparator<Edge> sequence =
         Comparator.comparingInt(edge -> context.getNodeContext(edge.opposite(node)).getPosition());
-    // Keep links that also have a center-band companion close to that band.
-    var shared = Collections.newSetFromMap(new IdentityHashMap<Node, Boolean>());
-    if (groups.size() > 1) {
-      for (var edge : groups.getOrDefault(0, List.of())) {
-        shared.add(edge.opposite(node));
-      }
-    }
     groups.forEach(
         (region, edges) -> {
           if (edges.size() < 2) {
             return;
           }
-          // Moving a return edge to the outside at only one end crosses its forward link.
-          if (region == 0 || hasReciprocalLinks(edges, node, context)) {
-            edges.sort(sequence);
-          } else {
-            // Mirror the priority of back edges and shared links, not destination order.
-            Comparator<Edge> reversed =
-                Comparator.comparing(edge -> context.getEdgeContext(edge).isReversed());
-            var order = reversed.thenComparing(edge -> !shared.contains(edge.opposite(node)));
-            edges.sort((region < 0 ? order.reversed() : order).thenComparing(sequence));
-          }
+          edges.sort(sequence);
           double step = third / (edges.size() + 1);
           for (int i = 0; i < edges.size(); i++) {
             var edge = edges.get(i);
             var data = context.getEdgeContext(edge);
             var offset = new PointD((region - .5) * third + (i + 1) * step, y);
-            var port = LayoutPortCandidate.createFixed(side, offset);
-            if (source) {
-              data.setSelectedSourcePortCandidate(port);
-              edge.setSourcePortOffset(offset);
-            } else {
-              data.setSelectedTargetPortCandidate(port);
-              edge.setTargetPortOffset(offset);
-            }
+            setPort(edge, data, source, LayoutPortCandidate.createFixed(side, offset));
           }
         });
   }
