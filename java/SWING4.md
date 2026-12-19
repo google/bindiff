@@ -54,7 +54,7 @@ in its offline environment. The local checks do not verify this setup.
 
 Require Gradle's `BUILD SUCCESSFUL` and check the
 [UI tests](ui/src/test/java/com/google/security/zynamics/bindiff/graph/SwingGraphViewsTest.java)
-in `java/ui/build/reports/tests/test/index.html`. Expect 130 test methods and
+in `java/ui/build/reports/tests/test/index.html`. Expect 131 test methods and
 no failures. GraphImageWriteTest's symbolic link case requires permission to
 create a link. If the OS denies it, rerun that suite on a filesystem with
 link support. Investigate any other skip. Stop on any SDK or licensing error.
@@ -121,7 +121,10 @@ The offscreen checks exercise:
   tab. Loading a new flow from disk is outside this check.
 - With the graph focused, try arrow keys (50 screen pixels per step), M
   (fit), S (zoom to selection), plus and minus. Check linked and independent
-  panes at fractional zoom. Use Ctrl+A to select the visible nodes and Ctrl+C
+  panes at fractional zoom. Repeat an arrow or scroll the wheel to the edge.
+  The graph should stay in reach. Reverse direction and check that movement
+  resumes immediately without a zoom change.
+- Use Ctrl+A to select the visible nodes and Ctrl+C
   to copy selected label text in model order (Command on macOS). An empty
   selection must not overwrite the clipboard. Verify that Undo restores the
   previous selection in one step. The tests dispatch synthetic Swing keys

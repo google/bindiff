@@ -69,6 +69,8 @@ import com.yworks.yfiles.view.IVisualCreator;
 import com.yworks.yfiles.view.MouseWheelBehaviors;
 import com.yworks.yfiles.view.Pen;
 import com.yworks.yfiles.view.PointerEventArgs;
+import com.yworks.yfiles.view.ViewportDescriptor;
+import com.yworks.yfiles.view.ViewportLimitingMode;
 import com.yworks.yfiles.view.input.IHitTestable;
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -689,6 +691,19 @@ final class SwingGraphView implements AutoCloseable {
     }
   }
 
+  // Use the same content limits as dragging the viewport, without clamping linked camera updates.
+  void pan(double dx, double dy) {
+    var center = canvas.getCenter();
+    double step = 50.0 / canvas.getZoom();
+    var target = new PointD(center.getX() + dx * step, center.getY() + dy * step);
+    var viewport = new ViewportDescriptor(target, canvas.getZoom());
+    var limited =
+        canvas
+            .getViewportLimiter()
+            .limitViewport(canvas, viewport, ViewportLimitingMode.INTERACTIVE_PANNING);
+    canvas.setCenter(limited.getCenter());
+  }
+
   private void wheel(PointerEventArgs event) {
     if (closed || event.isHandled() || !(event.getOriginalEvent() instanceof MouseWheelEvent)) {
       return;
@@ -700,12 +715,8 @@ final class SwingGraphView implements AutoCloseable {
     }
     boolean zoom = canvas.getMouseWheelBehavior() == MouseWheelBehaviors.ZOOM;
     if (zoom == wheel.isControlDown()) {
-      double step = 50 * units * canvas.getMouseWheelScrollFactor() / canvas.getZoom();
-      var origin = canvas.getViewPoint();
-      canvas.setViewPoint(
-          wheel.isAltDown()
-              ? new PointD(origin.getX() + step, origin.getY())
-              : new PointD(origin.getX(), origin.getY() + step));
+      double steps = units * canvas.getMouseWheelScrollFactor();
+      pan(wheel.isAltDown() ? steps : 0, wheel.isAltDown() ? 0 : steps);
     } else {
       var center = canvas.getCenter();
       var anchor = event.getLocation();

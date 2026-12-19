@@ -5603,6 +5603,50 @@ public final class SwingGraphViewsTest {
   }
 
   @Test
+  public void arrowAndWheelPanningStopAtTheContentBoundary() throws Exception {
+    runOnEdt(
+        () -> {
+          var settings = SwingSettingsTest.settings();
+          settings.getMouseSettings().setMouseWheelAction(EMouseAction.SCROLL);
+          try (var views = SwingGraphViews.forCalls(callsWithUnmatchedPeer())) {
+            views.bind(settings);
+            views.setSynchronized(false);
+            var pane = views.view(PRIMARY_GRAPH);
+            var canvas = pane.canvas;
+            canvas.setSize(600, 400);
+            arrange(canvas);
+            canvas.setNoFocusMouseWheelRecognizer(
+                com.yworks.yfiles.view.input.IEventRecognizer.ALWAYS);
+            var content = new RectD(-500, -500, 1000, 1000);
+            canvas.setContentBounds(content);
+            canvas.zoomTo(1.25, PointD.ORIGIN);
+            for (int i = 0; i < 40; i++) {
+              views.pan(PRIMARY_GRAPH, 1, 0);
+            }
+            var right = canvas.getViewPoint();
+            check(right.getX() > 0 && right.getX() < content.getMaxX(), "graph still visible");
+            views.pan(PRIMARY_GRAPH, 1, 0);
+            check(sameCenter(right, canvas.getViewPoint()), "stop at right boundary");
+            views.pan(PRIMARY_GRAPH, -1, 0);
+            check(
+                sameCenter(new PointD(right.getX() - 40, right.getY()), canvas.getViewPoint()),
+                "reverse by one step");
+            canvas.zoomTo(2, PointD.ORIGIN);
+            for (int i = 0; i < 40; i++) {
+              wheel(pane, 0);
+            }
+            var top = canvas.getViewport();
+            check(
+                top.getCenter().getY() < 0 && top.getMaxY() > content.getY(),
+                "wheel keeps content in view");
+            wheel(pane, 0);
+            check(sameCenter(top.getCenter(), canvas.getCenter()), "stop at upper boundary");
+            check(canvas.getZoom() == 2, "scrolling does not zoom");
+          }
+        });
+  }
+
+  @Test
   public void graphKeyboardNavigation() throws Exception {
     runOnEdt(
         () -> {
@@ -5712,6 +5756,8 @@ public final class SwingGraphViewsTest {
               view.canvas.setSize(600, 400);
               view.canvas.doLayout();
               view.canvas.setZoom(1.25);
+              // Keep the initial offset inside the scrollable area so Right can take a full step.
+              view.canvas.setContentBounds(new RectD(0, 0, 3000, 3000));
               view.canvas.setViewPoint(new PointD(1300, 2400));
             }
             var peer = left.canvas.getViewport();

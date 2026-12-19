@@ -756,14 +756,12 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
 
   void pan(EGraph role, int x, int y) {
     finishAnimation();
-    var canvas = view(role).canvas;
-    if (canvas.getGraph().getNodes().size() == 0) {
+    var pane = view(role);
+    if (pane.canvas.getGraph().getNodes().size() == 0) {
       return;
     }
     cancelInitialFit();
-    var origin = canvas.getViewPoint();
-    double step = 50.0 / canvas.getZoom();
-    canvas.setViewPoint(new PointD(origin.getX() + x * step, origin.getY() + y * step));
+    pane.pan(x, y);
   }
 
   void zoom(EGraph role, boolean zoomIn) {
