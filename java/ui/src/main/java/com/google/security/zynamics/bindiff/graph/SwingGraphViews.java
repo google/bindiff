@@ -62,6 +62,7 @@ import com.google.security.zynamics.zylib.types.graphs.IGraphNode;
 import com.yworks.yfiles.geometry.PointD;
 import com.yworks.yfiles.geometry.RectD;
 import com.yworks.yfiles.geometry.SizeD;
+import com.yworks.yfiles.graph.IBend;
 import com.yworks.yfiles.graph.IEdge;
 import com.yworks.yfiles.graph.IModelItem;
 import com.yworks.yfiles.graph.INode;
@@ -462,7 +463,7 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   private void watchPanes() {
     for (EGraph source : DISPLAYED) {
       var mode = (SwingGraphInputMode) view(source).canvas.getInputMode();
-      mode.bindNodeDrag(node -> new NodeDrag(source, node));
+      mode.bindItemDrag(item -> new ItemDrag(source, item));
       mode.onEdgeNavigation(center -> navigate(source, center, view(source).canvas.getZoom()));
       view(source).onExpandNeighbors(hidden -> expandNeighbors(source, hidden));
       view(source).onHover(item -> hoverChanged(source, item));
@@ -482,20 +483,22 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     secondary = new Camera(EGraph.SECONDARY_GRAPH, EGraph.PRIMARY_GRAPH);
   }
 
-  private final class NodeDrag implements IPositionHandler {
+  private final class ItemDrag implements IPositionHandler {
     private final EGraph source;
-    private final INode anchor;
+    private final IModelItem anchor;
     private final List<Consumer<PointD>> moves = new ArrayList<>();
     private final List<SwingGraphView> affected = new ArrayList<>();
 
-    NodeDrag(EGraph source, INode anchor) {
+    ItemDrag(EGraph source, IModelItem anchor) {
       this.source = source;
       this.anchor = anchor;
     }
 
     @Override
     public PointD getLocation() {
-      return anchor.getLayout().getCenter();
+      return anchor instanceof IBend
+          ? ((IBend) anchor).getLocation().toPointD()
+          : ((INode) anchor).getLayout().getCenter();
     }
 
     @Override
@@ -503,6 +506,14 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
       flushSelection();
       finishAnimation();
       cancelAutomaticLayout();
+      if (anchor instanceof IBend) {
+        var pane = view(source);
+        var bend = (IBend) anchor;
+        var initial = bend.getLocation().toPointD();
+        moves.add(d -> pane.canvas.getGraph().setBendLocation(bend, PointD.add(initial, d)));
+        affected.add(pane);
+        return;
+      }
       var group = ((IViewNode<?>) anchor.getTag()).isSelected();
       boolean linked = synchronizedViews && source != EGraph.COMBINED_GRAPH;
       for (var role :
@@ -1433,7 +1444,10 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
   }
 
   private void expandNeighbors(EGraph source, Set<IViewNode<?>> hidden) {
-    if (hidden.isEmpty() || !confirmExpansion(source, hidden.size())) {
+    // Expanding a neighbor count warns only above the limit, not at equality.
+    if (hidden.isEmpty()
+        || (hidden.size() > settings.getLayoutSettings().getVisibilityWarningThreshold()
+            && !confirmVisibility(source, hidden.size()))) {
       return;
     }
     var role = synchronizedViews ? EGraph.COMBINED_GRAPH : source;
@@ -1483,26 +1497,35 @@ public final class SwingGraphViews implements GraphViewCommands, AutoCloseable {
     if (increase <= 0 || threshold <= 0 || increase < threshold) {
       return true;
     }
+    return confirmVisibility(role, increase);
+  }
+
+  private boolean confirmVisibility(EGraph role, int increase) {
     return CMessageBox.showYesNoQuestion(
                 SwingUtilities.getWindowAncestor(view(role).canvas),
-                "This will show " + increase + " more nodes. Continue?")
+                "This will show "
+                    + increase
+                    + " more "
+                    + (increase == 1 ? "node" : "nodes")
+                    + ". Continue?")
             == JOptionPane.YES_OPTION
         && !views.isEmpty();
   }
 
   private void restoreVisibility(GraphProximityBrowsingSettings proximity) {
+    var role = synchronizedViews ? EGraph.COMBINED_GRAPH : activeView();
+    var graph = view(role).canvas.getGraph();
     int hidden = 0;
     for (var shared : nodes) {
-      var pair = shared.getCombinedNode();
-      var left = pair.getRawNode(ESide.PRIMARY);
-      var right = pair.getRawNode(ESide.SECONDARY);
-      if (!pair.isVisible()
-          || left != null && !left.isVisible()
-          || right != null && !right.isVisible()) {
+      var node = nodeIn(shared.getCombinedNode(), role);
+      if (node != null && !node.isVisible()) {
         hidden++;
       }
     }
-    if (!confirmExpansion(activeView(), hidden)) {
+    // On deactivation BinDiff's legacy edge filter counted the currently visible edges.
+    if (hidden > 0
+        && graph.getEdges().size() >= settings.getLayoutSettings().getVisibilityWarningThreshold()
+        && !confirmVisibility(role, hidden)) {
       changingVisibility = true;
       try {
         proximity.setProximityBrowsing(true);

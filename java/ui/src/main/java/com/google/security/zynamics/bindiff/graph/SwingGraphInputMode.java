@@ -18,12 +18,14 @@ import com.google.security.zynamics.bindiff.enums.EGraph;
 import com.google.security.zynamics.bindiff.resources.Fonts;
 import com.yworks.yfiles.geometry.PointD;
 import com.yworks.yfiles.graph.GraphItemTypes;
+import com.yworks.yfiles.graph.IBend;
 import com.yworks.yfiles.graph.IEdge;
 import com.yworks.yfiles.graph.ILabel;
 import com.yworks.yfiles.graph.IModelItem;
 import com.yworks.yfiles.graph.INode;
 import com.yworks.yfiles.view.ModifierKeys;
 import com.yworks.yfiles.view.PointerButtons;
+import com.yworks.yfiles.view.PointerEventArgs;
 import com.yworks.yfiles.view.input.ClickEventArgs;
 import com.yworks.yfiles.view.input.Command;
 import com.yworks.yfiles.view.input.GraphViewerInputMode;
@@ -46,7 +48,7 @@ import javax.swing.KeyStroke;
 
 /** BinDiff selection gestures on the displayed graph. */
 final class SwingGraphInputMode extends GraphViewerInputMode {
-  private Function<INode, IPositionHandler> nodeDrag;
+  private Function<IModelItem, IPositionHandler> itemDrag;
   private Consumer<PointD> edgeNavigation;
 
   void onEdgeNavigation(Consumer<PointD> navigation) {
@@ -54,7 +56,7 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
   }
 
   SwingGraphInputMode() {
-    // A Ctrl-drag extends the node selection; dragging the background pans.
+    // Ctrl-drag on the background extends the node selection.
     setMarqueeSelectableItems(GraphItemTypes.NODE);
     var box = getMarqueeSelectionInputMode();
     box.setEnabled(true);
@@ -67,45 +69,101 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
     box.setSubtractSelectionRecognizer(IEventRecognizer.NEVER);
   }
 
-  void bindNodeDrag(Function<INode, IPositionHandler> handler) {
+  void bindItemDrag(Function<IModelItem, IPositionHandler> handler) {
     // A replacement pane is first prepared offscreen and then adopted by the live controller.
-    boolean installed = nodeDrag != null;
-    nodeDrag = handler;
+    boolean installed = itemDrag != null;
+    itemDrag = handler;
     if (installed) {
       return;
     }
     var move = new MoveInputMode();
-    move.setPriority(getMoveViewportInputMode().getPriority() - 1);
-    var start = move.getBeginRecognizer();
+    move.setPriority(
+        Math.min(
+                getMarqueeSelectionInputMode().getPriority(),
+                getMoveViewportInputMode().getPriority())
+            - 1);
+    var begin = move.getBeginRecognizer();
+    // Test modifiers at the press, not on hover: Ctrl can be pressed without moving the pointer.
     move.setBeginRecognizer(
-        e ->
-            start.isRecognized(e)
-                && !IEventRecognizer.CTRL_IS_DOWN.isRecognized(e)
-                && !IEventRecognizer.ALT_IS_DOWN.isRecognized(e));
-    move.setHitTestable((context, location) -> nodeAt(location) != null);
+        e -> {
+          if (IEventRecognizer.ALT_IS_DOWN.isRecognized(e)) {
+            return false;
+          }
+          if (IEventRecognizer.CTRL_IS_DOWN.isRecognized(e)) {
+            return IEventRecognizer.MOUSE_LEFT_DOWN.isRecognized(e);
+          }
+          return begin.isRecognized(e)
+              && (!(e instanceof PointerEventArgs)
+                  || !(dragTarget(((PointerEventArgs) e).getLocation()) instanceof IBend));
+        });
+    move.setHitTestable((context, location) -> dragTarget(location) != null);
     move.addQueryPositionHandlerListener(
         event -> {
-          var node = nodeAt(event.getQueryLocation());
-          if (node != null) {
-            event.setPositionHandler(nodeDrag.apply(node));
+          var point = event.getQueryLocation();
+          var item = dragTarget(point);
+          if (item instanceof IEdge) {
+            event.setPositionHandler(new EdgePress((IEdge) item, point));
+          } else if (item != null) {
+            event.setPositionHandler(itemDrag.apply(item));
           }
         });
     add(move);
   }
 
-  private INode nodeAt(PointD location) {
+  private IModelItem dragTarget(PointD location) {
     for (var item :
         findItems(
-            location, new GraphItemTypes[] {GraphItemTypes.NODE_LABEL, GraphItemTypes.NODE})) {
+            location,
+            new GraphItemTypes[] {
+              GraphItemTypes.NODE_LABEL,
+              GraphItemTypes.NODE,
+              GraphItemTypes.BEND,
+              GraphItemTypes.EDGE
+            })) {
       if (SwingGraphView.isExpansionCount(item)) {
         return null;
       }
-      var owner = item instanceof ILabel ? ((ILabel) item).getOwner() : item;
-      if (owner instanceof INode) {
-        return (INode) owner;
-      }
+      return item instanceof ILabel ? ((ILabel) item).getOwner() : item;
     }
     return null;
+  }
+
+  // As in a click, the release location determines which end of the pressed edge to follow.
+  private final class EdgePress implements IPositionHandler {
+    private final IEdge edge;
+    private final PointD start;
+
+    EdgePress(IEdge edge, PointD start) {
+      this.edge = edge;
+      this.start = start;
+    }
+
+    @Override
+    public PointD getLocation() {
+      return start;
+    }
+
+    @Override
+    public void initializeDrag(IInputModeContext context) {}
+
+    @Override
+    public void handleMove(IInputModeContext context, PointD original, PointD current) {}
+
+    @Override
+    public void cancelDrag(IInputModeContext context, PointD original) {}
+
+    @Override
+    public void dragFinished(IInputModeContext context, PointD original, PointD current) {
+      var pointer = context.getCanvasComponent().getLastPointerEvent();
+      if (pointer != null && getGraph().contains(edge)) {
+        followEdge(edge, pointer.getLocation(), pointer.getModifiers(), context);
+      }
+    }
+  }
+
+  private INode nodeAt(PointD location) {
+    var target = dragTarget(location);
+    return target instanceof INode ? (INode) target : null;
   }
 
   void bindKeyboard(SwingGraphViews views, EGraph role, Consumer<String> copy) {
@@ -230,6 +288,42 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
         && super.shouldSkipHitLabel(context, label, location);
   }
 
+  private void followEdge(
+      IEdge edge, PointD location, ModifierKeys modifiers, IInputModeContext context) {
+    if (modifiers.contains(ModifierKeys.SHIFT)) {
+      setSelected(edge, !getGraphSelection().contains(edge));
+    } else if (edge.getSourceNode() != edge.getTargetNode()) {
+      var source = edge.getSourcePort().getLocation().toPointD();
+      var destination = edge.getTargetPort().getLocation().toPointD();
+      double sourceDistance =
+          Math.hypot(source.getX() - location.getX(), source.getY() - location.getY());
+      double targetDistance =
+          Math.hypot(destination.getX() - location.getX(), destination.getY() - location.getY());
+      var center =
+          (sourceDistance > targetDistance ? edge.getSourceNode() : edge.getTargetNode())
+              .getLayout()
+              .getCenter();
+      if (edgeNavigation == null) {
+        var canvas = context.getCanvasComponent();
+        canvas.zoomTo(canvas.getZoom(), center);
+      } else {
+        edgeNavigation.accept(center);
+      }
+    }
+  }
+
+  @Override
+  protected void doubleClick(IModelItem item, ClickEventArgs args) {
+    // The second Shift-click on an edge toggles it back, even inside the double-click interval.
+    if (item instanceof IEdge
+        && args.getModifiers().contains(ModifierKeys.SHIFT)
+        && args.getPointerButtons().equals(PointerButtons.MOUSE_LEFT)) {
+      click(item, args);
+    } else {
+      super.doubleClick(item, args);
+    }
+  }
+
   // Shift-click adds all directed paths to or from the original selection.
   @Override
   protected void click(IModelItem item, ClickEventArgs args) {
@@ -239,28 +333,7 @@ final class SwingGraphInputMode extends GraphViewerInputMode {
     }
     var target = item instanceof ILabel ? ((ILabel) item).getOwner() : item;
     if (target instanceof IEdge && args.getPointerButtons().equals(PointerButtons.MOUSE_LEFT)) {
-      var edge = (IEdge) target;
-      if (args.getModifiers().contains(ModifierKeys.SHIFT)) {
-        setSelected(edge, !getGraphSelection().contains(edge));
-      } else if (edge.getSourceNode() != edge.getTargetNode()) {
-        var location = args.getLocation();
-        var source = edge.getSourcePort().getLocation().toPointD();
-        var destination = edge.getTargetPort().getLocation().toPointD();
-        double sourceDistance =
-            Math.hypot(source.getX() - location.getX(), source.getY() - location.getY());
-        double targetDistance =
-            Math.hypot(destination.getX() - location.getX(), destination.getY() - location.getY());
-        var center =
-            (sourceDistance > targetDistance ? edge.getSourceNode() : edge.getTargetNode())
-                .getLayout()
-                .getCenter();
-        if (edgeNavigation == null) {
-          var canvas = args.getContext().getCanvasComponent();
-          canvas.zoomTo(canvas.getZoom(), center);
-        } else {
-          edgeNavigation.accept(center);
-        }
-      }
+      followEdge((IEdge) target, args.getLocation(), args.getModifiers(), args.getContext());
       args.setHandled(true);
       return;
     }

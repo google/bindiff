@@ -54,7 +54,7 @@ in its offline environment. The local checks do not verify this setup.
 
 Require Gradle's `BUILD SUCCESSFUL` and check the
 [UI tests](ui/src/test/java/com/google/security/zynamics/bindiff/graph/SwingGraphViewsTest.java)
-in `java/ui/build/reports/tests/test/index.html`. Expect 128 test methods and
+in `java/ui/build/reports/tests/test/index.html`. Expect 130 test methods and
 no failures. GraphImageWriteTest's symbolic link case requires permission to
 create a link. If the OS denies it, rerun that suite on a filesystem with
 link support. Investigate any other skip. Stop on any SDK or licensing error.
@@ -94,8 +94,12 @@ The offscreen checks exercise:
 - Drag a node at fractional zoom. Check both ends of a selected edge move
   together, the bends only move once and cancel restores the starting layout.
   In linked normal views, the corresponding node moves by the same distance.
-  The combined view keeps a separate layout. Click an edge to center the
-  farther endpoint, or Shift-click to toggle its selection. Check edge
+  The combined view keeps a separate layout. Ctrl-drag on a node moves it;
+  Ctrl-drag on a bend moves just that bend. A plain drag on a bend pans.
+  Try holding Ctrl before and after moving the pointer over the bend.
+  Click an edge to center the farther endpoint. If you drag from the edge,
+  distance is measured at release. Shift toggles the edge instead; two
+  rapid Shift-clicks should restore the original selection. Check edge
   previews at normal zoom and node previews when zoomed out. Include
   names with angle brackets and hover over a hidden-neighbor count.
 - Middle-click or Alt-click a label. Copy part of one column, press Escape
@@ -106,7 +110,7 @@ The offscreen checks exercise:
   clear both and compare the restored colors.
 - Check the wheel in both scroll and zoom modes. Ctrl swaps the two.
   Alt-scroll pans horizontally. Shift-zoom centers on the selection.
-- Drag the background with the left button to pan. Ctrl-drag a rectangle
+- Drag the background with the left button to pan. Start a Ctrl-drag on empty space
   to add visible nodes to the selection without moving the viewport. Repeat
   the box in reverse and check that selected nodes stay selected. Verify
   Ctrl-click still toggles a single node. Check undo and redo in synchronized
@@ -215,8 +219,12 @@ The offscreen checks exercise:
   confirmation and cancellation on desktop. In F2 > Browsing, change both
   depths with the panes linked. Check zero, ten, and unlimited separately.
   Reopen the dialog to check that a configured depth above ten is preserved.
-  A zero warning threshold disables the prompt; a blank one must prevent
-  changes on all tabs, including layout distances.
+  At a warning threshold of one, expanding one hidden neighbor should not
+  prompt. Switching browsing off asks when there are hidden nodes and the
+  current visible edge count meets the threshold. With a threshold of zero,
+  both actions ask before revealing hidden nodes. Decline and check that the
+  graph stays filtered. A blank threshold must prevent changes on all tabs,
+  including layout distances.
   The focused offscreen tests are `gradle -p java :ui:test --tests '*SwingGraphViewsTest.graphModes*'`.
 - Graphs menu and toolbar: zoom in and out around the current center, and
   fit selected nodes without including incident edges. An empty selection

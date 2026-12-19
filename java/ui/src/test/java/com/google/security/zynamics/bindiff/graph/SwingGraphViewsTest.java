@@ -1771,6 +1771,96 @@ public final class SwingGraphViewsTest {
   }
 
   @Test
+  public void controlDragMovesTheHitItemInsteadOfStartingAMarquee() throws Exception {
+    runOnEdt(
+        () -> {
+          var side = flow(PRIMARY);
+          var node = side.getNodes().get(0);
+          var edge = side.getEdges().get(0);
+          node.setX(80);
+          node.setY(120);
+          edge.addBend(215, 70);
+          var model = RawCombinedFlowGraphBuilder.buildRawCombinedFlowGraph(null, side, null);
+          try (var views = new SwingGraphViews(model, n -> "Box")) {
+            var pane = views.view(PRIMARY_GRAPH);
+            pane.setDrawBends(true);
+            pane.canvas.setSize(650, 420);
+            arrange(pane.canvas);
+            pane.canvas.setZoom(2);
+            pane.canvas.setViewPoint(PointD.ORIGIN);
+            var bend = pane.edge(edge).getBends().getItem(0);
+            int ctrl = InputEvent.CTRL_DOWN_MASK;
+            dragLeft(pane, 430, 140, 60, 40, ctrl);
+            check(bend.getLocation().toPointD().equals(new PointD(245, 90)), "move bend at 2x");
+            var raw = edge.getBends().get(0);
+            check(raw.getX() == 245 && raw.getY() == 90, "commit bend to model");
+            check(node.getX() == 80 && !node.isSelected(), "bend drag leaves node alone");
+            dragLeft(
+                pane,
+                490,
+                180,
+                -60,
+                -40,
+                ctrl,
+                () -> {
+                  check(bend.getLocation().getX() == 215 && raw.getX() == 245, "bend preview only");
+                  pane.canvas.getInputMode().cancel();
+                });
+            check(bend.getLocation().getX() == 245 && raw.getX() == 245, "cancel bend drag");
+            var start = pane.canvas.worldToViewCoordinates(pane.node(node).getLayout().getCenter());
+            dragLeft(pane, (int) start.getX(), (int) start.getY(), 40, 20, ctrl);
+            check(node.getX() == 100 && node.getY() == 130 && !node.isSelected(), "Ctrl-drag node");
+            check(raw.getX() == 265 && raw.getY() == 100, "incident bend follows node");
+            check(pane.canvas.getViewPoint().equals(PointD.ORIGIN), "no pan while moving items");
+            dragLeft(pane, 530, 200, 40, 20, 0);
+            check(raw.getX() == 265 && raw.getY() == 100, "plain drag leaves bend alone");
+            check(sameCenter(new PointD(-20, -10), pane.canvas.getViewPoint()), "plain drag pans");
+          }
+        });
+  }
+
+  @Test
+  public void edgeDragUsesTheReleasePositionAndShiftTogglesOnce() throws Exception {
+    runOnEdt(
+        () -> {
+          var side = flow(PRIMARY);
+          var edge = side.getEdges().get(0);
+          var model = RawCombinedFlowGraphBuilder.buildRawCombinedFlowGraph(null, side, null);
+          try (var views = new SwingGraphViews(model, n -> "Box")) {
+            var pane = views.view(PRIMARY_GRAPH);
+            pane.canvas.setSize(620, 420);
+            arrange(pane.canvas);
+            pane.canvas.setZoom(1);
+            var graph = pane.canvas.getGraph();
+            var item = pane.edge(edge);
+            graph.setNodeLayout(item.getSourceNode(), new RectD(90, 105, 60, 30));
+            graph.setNodeLayout(item.getTargetNode(), new RectD(450, 105, 60, 30));
+            edge.addBend(300, 240);
+            pane.canvas.setViewPoint(PointD.ORIGIN);
+            var point = new PointD(210, 180);
+            mouseMove(pane, point);
+            mouseClick(pane, point, MouseEvent.BUTTON1, 1, InputEvent.SHIFT_DOWN_MASK);
+            check(edge.isSelected(), "Shift-click toggles just once");
+            mouseClick(pane, point, MouseEvent.BUTTON1, 2, InputEvent.SHIFT_DOWN_MASK);
+            check(!edge.isSelected(), "second Shift-click clears edge");
+            dragLeft(pane, 210, 180, 40, 20, 0, () -> pane.canvas.getInputMode().cancel());
+            check(pane.canvas.getViewPoint().equals(PointD.ORIGIN), "cancel does not navigate");
+            dragLeft(pane, 210, 180, 40, 20, InputEvent.SHIFT_DOWN_MASK);
+            check(
+                edge.isSelected() && pane.canvas.getViewPoint().equals(PointD.ORIGIN),
+                "toggle edge");
+            dragLeft(pane, 210, 180, 40, 20, 0);
+            check(sameCenter(new PointD(480, 120), pane.canvas.getCenter()), "follow edge");
+            pane.canvas.setViewPoint(PointD.ORIGIN);
+            dragLeft(pane, 210, 180, 150, 20, InputEvent.CTRL_DOWN_MASK);
+            check(
+                sameCenter(new PointD(120, 120), pane.canvas.getCenter()), "release past midpoint");
+            check(edge.isSelected(), "navigation preserves selection");
+          }
+        });
+  }
+
+  @Test
   public void cancelDragRestoresNodeAndBendBeforeRelease() throws Exception {
     runOnEdt(
         () -> {
@@ -2594,6 +2684,8 @@ public final class SwingGraphViewsTest {
             var count = node.getLabels().getItem(1);
             var point = count.getLayout().getBounds().getCenter();
             pane.canvas.zoomTo(1.5, point);
+            // Expanding exactly one neighbor at a threshold of one needs no confirmation.
+            settings.getLayoutSettings().setVisibilityWarningThreshold(1);
             check(
                 !hidden.isVisible() && shown.isVisible() && count.getText().equals("1"),
                 "crossing edge");
@@ -2630,6 +2722,7 @@ public final class SwingGraphViewsTest {
           var settings = SwingSettingsTest.settings();
           settings.setGraphSyncMode(EGraphSynchronization.SYNC);
           settings.getLayoutSettings().setAutomaticLayouting(true);
+          settings.getLayoutSettings().setVisibilityWarningThreshold(5);
           var proximity = settings.getProximitySettings();
           proximity.setProximityBrowsingParents(0);
           proximity.setProximityBrowsingChildren(0);
@@ -2713,6 +2806,7 @@ public final class SwingGraphViewsTest {
           settings.setGraphSyncMode(EGraphSynchronization.SYNC);
           settings.getLayoutSettings().setAutomaticLayouting(true);
           var proximity = settings.getProximitySettings();
+          settings.getLayoutSettings().setVisibilityWarningThreshold(3);
           proximity.setAutoProximityBrowsingActivationThreshold(3);
           proximity.setProximityBrowsingChildren(1);
           proximity.setProximityBrowsingParents(0);
@@ -2807,6 +2901,8 @@ public final class SwingGraphViewsTest {
                     && !b.isVisible()
                     && !a.isVisible(),
                 "relink from combined uses the combined selection");
+            // A hidden pair but no visible edges: switching off should not prompt at one.
+            settings.getLayoutSettings().setVisibilityWarningThreshold(1);
             proximity.setProximityBrowsing(false);
             check(
                 single.isVisible() && pair.isVisible() && a.isVisible() && b.isVisible(),
