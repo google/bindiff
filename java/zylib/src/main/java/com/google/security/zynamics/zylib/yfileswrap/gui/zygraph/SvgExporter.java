@@ -46,7 +46,8 @@ final class SvgExporter {
     }
   }
 
-  static void write(String filename, Dimension size, Consumer<Graphics2D> paint) throws IOException {
+  static void write(String filename, Dimension size, Consumer<Graphics2D> paint)
+      throws IOException {
     if (size.width <= 0 || size.height <= 0) {
       throw new IOException("Cannot export an empty graph canvas");
     }
