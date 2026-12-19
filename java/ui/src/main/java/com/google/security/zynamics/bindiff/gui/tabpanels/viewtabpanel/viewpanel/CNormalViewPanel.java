@@ -14,109 +14,60 @@
 
 package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.viewpanel;
 
-import static com.google.common.base.Preconditions.checkNotNull;
-
-import com.google.security.zynamics.bindiff.config.BinDiffConfig;
-import com.google.security.zynamics.bindiff.enums.EGraph;
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.NormalGraphPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.SuperGraphPanel;
-import com.google.security.zynamics.bindiff.project.diff.Diff;
-import com.google.security.zynamics.bindiff.project.userview.ViewData;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels.GraphPanelLayout;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
-import javax.swing.JFrame;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
 import javax.swing.border.EmptyBorder;
 
 public class CNormalViewPanel extends JPanel {
-  private static final double DEFAULT_DIVIDER_LOCATION = 0.5;
+  private final double defaultDividerLocation;
 
   private final JSplitPane mainSplitter = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+  private final GraphPanelLayout primaryPanel;
+  private final GraphPanelLayout secondaryPanel;
+  private boolean dividerInitialized;
 
-  private final NormalGraphPanel primaryPanel;
-  private final NormalGraphPanel secondaryPanel;
-
-  private final ViewTabPanelFunctions controller;
-
-  public CNormalViewPanel(
-      final Diff diff, final ViewTabPanelFunctions controller, final ViewData viewData) {
+  public CNormalViewPanel(GraphPanelLayout primary, GraphPanelLayout secondary, ESide missingSide) {
     super(new BorderLayout());
+    primaryPanel = primary;
+    secondaryPanel = secondary;
+    defaultDividerLocation = missingSide == null ? 0.5 : missingSide == ESide.PRIMARY ? 0.0 : 1.0;
+    if (missingSide != null) {
+      // Focus borders would otherwise reopen the absent pane by a few pixels on resize.
+      var absent = missingSide == ESide.PRIMARY ? primary : secondary;
+      absent.setMinimumSize(new Dimension(0, 0));
+    }
 
-    this.controller = checkNotNull(controller);
-    checkNotNull(viewData);
-
-    primaryPanel = new NormalGraphPanel(controller, diff, viewData, ESide.PRIMARY);
-    secondaryPanel = new NormalGraphPanel(controller, diff, viewData, ESide.SECONDARY);
-
-    initPanel(viewData);
-
-    showSupergraph(viewData);
-  }
-
-  private void initPanel(final ViewData viewData) {
     mainSplitter.setBorder(new EmptyBorder(0, 0, 0, 0));
-
     mainSplitter.setLeftComponent(primaryPanel);
     mainSplitter.setRightComponent(secondaryPanel);
-
     mainSplitter.setMinimumSize(new Dimension(0, 0));
     mainSplitter.setOneTouchExpandable(true);
     mainSplitter.setDoubleBuffered(true);
     mainSplitter.setContinuousLayout(true);
-    mainSplitter.setResizeWeight(DEFAULT_DIVIDER_LOCATION);
-    mainSplitter.setDividerLocation(DEFAULT_DIVIDER_LOCATION);
-    mainSplitter.setLastDividerLocation(mainSplitter.getDividerLocation());
-
+    mainSplitter.setResizeWeight(defaultDividerLocation);
     add(mainSplitter, BorderLayout.CENTER);
+  }
 
-    if (viewData.isFlowGraphView()) {
-      if (viewData.getAddress(ESide.PRIMARY) == null) {
-        mainSplitter.setDividerLocation(0.d);
-      } else if (viewData.getAddress(ESide.SECONDARY) == null) {
-
-        mainSplitter.setDividerLocation(4192);
-      }
+  @Override
+  public void doLayout() {
+    super.doLayout();
+    // A proportional location set before the splitter has a width becomes negative.
+    if (!dividerInitialized && mainSplitter.getWidth() > mainSplitter.getDividerSize()) {
+      mainSplitter.setDividerLocation(defaultDividerLocation);
+      mainSplitter.setLastDividerLocation(mainSplitter.getDividerLocation());
+      dividerInitialized = true;
     }
-  }
-
-  private void showSupergraph(final ViewData viewData) {
-    if (BinDiffConfig.getInstance().getDebugSettings().getShowSuperGraph()) {
-      final JFrame frame = new JFrame();
-      frame.setAlwaysOnTop(true);
-      frame.setLayout(new BorderLayout());
-
-      frame.add(new SuperGraphPanel(controller, viewData, EGraph.SUPER_GRAPH));
-
-      frame.pack();
-      frame.setVisible(true);
-    }
-  }
-
-  public void dispose() {
-    primaryPanel.dispose();
-    secondaryPanel.dispose();
-  }
-
-  public ViewTabPanelFunctions getController() {
-    return controller;
-  }
-
-  public NormalGraphPanel getPrimaryPanel() {
-    return primaryPanel;
-  }
-
-  public NormalGraphPanel getSecondaryPanel() {
-    return secondaryPanel;
   }
 
   public void resetDefaultPerspective() {
     primaryPanel.resetDefaultPerspective();
     secondaryPanel.resetDefaultPerspective();
-    mainSplitter.setResizeWeight(DEFAULT_DIVIDER_LOCATION);
-    mainSplitter.setDividerLocation(DEFAULT_DIVIDER_LOCATION);
+    mainSplitter.setResizeWeight(defaultDividerLocation);
+    mainSplitter.setDividerLocation(defaultDividerLocation);
   }
 
   public void toggleGraphsPerspective() {
@@ -129,14 +80,16 @@ public class CNormalViewPanel extends JPanel {
       resetDefaultPerspective();
     } else {
       primaryPanel.setMainDividerLocationAndResizeWeight(0.2);
-      mainSplitter.setDividerLocation(1.);
+      mainSplitter.setResizeWeight(1.0);
+      mainSplitter.setDividerLocation(1.0);
     }
   }
 
   public void toggleSecondaryPerspective() {
     if (mainSplitter.getDividerLocation() != 0) {
       secondaryPanel.setMainDividerLocationAndResizeWeight(0.8);
-      mainSplitter.setDividerLocation(0.);
+      mainSplitter.setResizeWeight(0.0);
+      mainSplitter.setDividerLocation(0.0);
     } else {
       resetDefaultPerspective();
     }

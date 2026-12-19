@@ -33,9 +33,7 @@ import com.google.security.zynamics.bindiff.project.matches.FunctionMatchData;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCall;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCallGraph;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
-import com.google.security.zynamics.bindiff.project.rawflowgraph.RawBasicBlock;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawFlowGraph;
-import com.google.security.zynamics.bindiff.project.rawflowgraph.RawInstruction;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawInstructionComment;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Pair;
@@ -51,7 +49,6 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import javax.swing.SwingUtilities;
 
 public class DiffLoader implements ICommand {
@@ -68,68 +65,51 @@ public class DiffLoader implements ICommand {
     this.diffs = checkNotNull(diffs);
   }
 
-  private static void setBasicBlockComments(
-      RawFlowGraph flowGraph, Map<IAddress, String> basicBlockComments) {
-    for (Entry<IAddress, String> comment : basicBlockComments.entrySet()) {
-      RawBasicBlock basicBlock = flowGraph.getBasicBlock(comment.getKey());
-      basicBlock.setComment(comment.getValue());
+  /** Read on the loader thread, then apply to the graph on its owning thread. */
+  public static final class FlowComments {
+    private final Map<IAddress, String> blocks;
+    private final Map<Pair<IAddress, ECommentPlacement>, String> notes;
+
+    public FlowComments(CommentsDatabase database, String imageHash, IAddress address)
+        throws SQLException {
+      blocks = database.readBasicblockComments(imageHash, address);
+      notes = database.readInstructionComments(imageHash, address);
     }
-  }
 
-  private static void setInstructionComment(
-      RawFlowGraph flowGraph, Map<Pair<IAddress, ECommentPlacement>, String> dbComments) {
-    for (RawBasicBlock rawBasicblock : flowGraph.getNodes()) {
-      for (Entry<IAddress, RawInstruction> rawInstruction :
-          rawBasicblock.getInstructions().entrySet()) {
-        IAddress rawInstructionAddr = rawInstruction.getKey();
-
-        if (rawInstruction.getValue().getComments() != null) {
-          // Note: rawInstructionComments size's maximum is 2!
-          for (RawInstructionComment rawInstructionComment :
-              rawInstruction.getValue().getComments()) {
-            Pair<IAddress, ECommentPlacement> dbCommentKey =
-                Pair.make(rawInstructionAddr, rawInstructionComment.getPlacement());
-            String dbComment = dbComments.get(dbCommentKey);
-
-            if (dbComment != null) {
-              String rawCommentText = rawInstructionComment.getText();
-              if (!dbComment.equals(rawCommentText)) {
-                if (dbComment.indexOf(rawCommentText) != 0) {
-                  rawCommentText += " // " + dbComment;
-                }
+    public boolean applyTo(RawFlowGraph graph) {
+      if (blocks.isEmpty() && notes.isEmpty()) {
+        return false;
+      }
+      for (var block : graph) {
+        String text = blocks.get(block.getAddress());
+        if (text != null) {
+          block.setComment(text);
+          block.markCommentSaved();
+        }
+        if (!notes.isEmpty()) {
+          for (var instruction : block) {
+            for (var placement : ECommentPlacement.values()) {
+              String note = notes.get(Pair.make(instruction.getAddress(), placement));
+              if (note != null) {
+                instruction.setComment(note, placement);
               }
-
-              rawCommentText = dbComment;
-
-              rawInstructionComment.setText(rawCommentText);
             }
-          }
-        } else {
-          var dbAboveCommentKey = Pair.make(rawInstructionAddr, ECommentPlacement.ABOVE_LINE);
-          var dbBehindCommentKey = Pair.make(rawInstructionAddr, ECommentPlacement.BEHIND_LINE);
-
-          String aboveComment = dbComments.get(dbAboveCommentKey);
-          String behindComment = dbComments.get(dbBehindCommentKey);
-
-          if (aboveComment != null) {
-            rawInstruction.getValue().setComment(aboveComment, ECommentPlacement.ABOVE_LINE);
-          }
-          if (behindComment != null) {
-            rawInstruction.getValue().setComment(behindComment, ECommentPlacement.BEHIND_LINE);
+            instruction.getComments().forEach(RawInstructionComment::markSaved);
           }
         }
       }
+      return true;
     }
+  }
+
+  public static void loadComments(CommentsDatabase database, String imageHash, RawFlowGraph graph)
+      throws SQLException {
+    new FlowComments(database, imageHash, graph.getAddress()).applyTo(graph);
   }
 
   public static RawFlowGraph loadRawFlowGraph(
       CommentsDatabase database, Diff diff, IAddress functionAddr, ESide side)
       throws IOException, SQLException {
-    var primaryExportFileReader =
-        new BinExport2Reader(diff.getExportFile(ESide.PRIMARY), ESide.PRIMARY);
-    var secondaryExportFileReader =
-        new BinExport2Reader(diff.getExportFile(ESide.SECONDARY), ESide.SECONDARY);
-
     RawFunction function = diff.getCallGraph(side).getFunction(functionAddr);
 
     if (function == null) {
@@ -147,20 +127,10 @@ public class DiffLoader implements ICommand {
     }
 
     RawFlowGraph flowGraph =
-        side == ESide.PRIMARY
-            ? primaryExportFileReader.readFlowGraph(diff, functionAddr)
-            : secondaryExportFileReader.readFlowGraph(diff, functionAddr);
-
-    String imageHash = diff.getDiffMetaData().getImageHash(side);
+        new BinExport2Reader(diff.getExportFile(side), side).readFlowGraph(diff, functionAddr);
 
     if (database != null) {
-      Map<Pair<IAddress, ECommentPlacement>, String> instructionComments =
-          database.readInstructionComments(imageHash, functionAddr);
-      Map<IAddress, String> basicBlockComments =
-          database.readBasicblockComments(imageHash, functionAddr);
-
-      setBasicBlockComments(flowGraph, basicBlockComments);
-      setInstructionComment(flowGraph, instructionComments);
+      loadComments(database, diff.getDiffMetaData().getImageHash(side), flowGraph);
     }
 
     return flowGraph;

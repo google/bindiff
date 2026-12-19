@@ -25,6 +25,7 @@ import java.awt.Color;
 import java.util.Iterator;
 import java.util.List;
 import java.util.SortedMap;
+import java.util.TreeMap;
 
 public class RawBasicBlock extends SingleViewNode implements Iterable<RawInstruction> {
   private final SortedMap<IAddress, RawInstruction> instructions;
@@ -33,7 +34,7 @@ public class RawBasicBlock extends SingleViewNode implements Iterable<RawInstruc
   private final ESide side;
   private final EMatchState matchState;
   private String comment = "";
-  private boolean commentChanged = false;
+  private String savedComment = "";
 
   public RawBasicBlock(
       final IAddress functionAddr,
@@ -53,17 +54,15 @@ public class RawBasicBlock extends SingleViewNode implements Iterable<RawInstruc
   }
 
   public RawBasicBlock clone(final EMatchState matchState) {
-
+    var copy = new TreeMap<IAddress, RawInstruction>(instructions.comparator());
+    instructions.forEach(
+        (address, instruction) -> copy.put(address, new RawInstruction(instruction)));
     final RawBasicBlock clone =
         new RawBasicBlock(
-            getFunctionAddr(),
-            getFunctionName(),
-            getAddress(),
-            getInstructions(),
-            getSide(),
-            matchState);
+            getFunctionAddr(), getFunctionName(), getAddress(), copy, getSide(), matchState);
 
-    clone.comment = getComment();
+    clone.comment = comment;
+    clone.savedComment = savedComment;
 
     return clone;
   }
@@ -117,8 +116,26 @@ public class RawBasicBlock extends SingleViewNode implements Iterable<RawInstruc
     return instructions.size();
   }
 
+  public boolean hasChangedComments() {
+    if (isChangedComment()) {
+      return true;
+    }
+    for (var instruction : instructions.values()) {
+      for (var note : instruction.getComments()) {
+        if (note.isModified()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public boolean isChangedComment() {
-    return commentChanged;
+    return !savedComment.equals(comment);
+  }
+
+  public void markCommentSaved() {
+    savedComment = comment;
   }
 
   @Override
@@ -127,8 +144,6 @@ public class RawBasicBlock extends SingleViewNode implements Iterable<RawInstruc
   }
 
   public void setComment(final String text) {
-    comment = text;
-
-    commentChanged = true;
+    comment = checkNotNull(text);
   }
 }

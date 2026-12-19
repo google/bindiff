@@ -16,50 +16,23 @@ package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
-import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
-import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import java.awt.event.ActionEvent;
-import java.util.LinkedHashSet;
 import javax.swing.AbstractAction;
-import javax.swing.JTabbedPane;
 
-public class CloseViewAction extends AbstractAction {
-  private final ViewTabPanelFunctions controller;
-  private ViewTabPanel viewPanel;
+public final class CloseViewAction extends AbstractAction {
+  private final GraphViewTab tab;
 
-  public CloseViewAction(final ViewTabPanel viewPanel) {
-    this.controller = null;
-    this.viewPanel = checkNotNull(viewPanel);
-  }
-
-  public CloseViewAction(final ViewTabPanelFunctions controller) {
-    this.controller = checkNotNull(controller);
-    this.viewPanel = null;
+  public CloseViewAction(GraphViewTab tab) {
+    this.tab = checkNotNull(tab);
   }
 
   @Override
-  public void actionPerformed(final ActionEvent event) {
+  public void actionPerformed(ActionEvent event) {
     execute();
   }
 
   public void execute() {
-    if (controller != null) {
-      final JTabbedPane tabbedPane = controller.getTabPanelManager().getTabbedPane();
-      viewPanel =
-          tabbedPane.getSelectedIndex() > 0
-              ? (ViewTabPanel) tabbedPane.getSelectedComponent()
-              : null;
-    }
-    if (viewPanel != null) {
-      final TabPanelManager tabPanelManager = viewPanel.getController().getTabPanelManager();
-      final WorkspaceTabPanelFunctions controller =
-          tabPanelManager.getWorkspaceTabPanel().getController();
-
-      final LinkedHashSet<ViewTabPanel> tabPanelsToClose = new LinkedHashSet<>();
-      tabPanelsToClose.add(viewPanel);
-      controller.closeViews(tabPanelsToClose);
-    }
+    tab.requestClose();
   }
 }

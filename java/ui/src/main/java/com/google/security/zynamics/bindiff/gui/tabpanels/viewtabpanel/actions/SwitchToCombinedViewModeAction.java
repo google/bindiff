@@ -17,19 +17,19 @@ package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.enums.EDiffViewMode;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
+import com.google.security.zynamics.bindiff.graph.settings.GraphSettings;
 import java.awt.event.ActionEvent;
 import javax.swing.AbstractAction;
 
 public class SwitchToCombinedViewModeAction extends AbstractAction {
-  private final ViewTabPanelFunctions controller;
+  private final GraphSettings settings;
 
-  public SwitchToCombinedViewModeAction(final ViewTabPanelFunctions controller) {
-    this.controller = checkNotNull(controller);
+  public SwitchToCombinedViewModeAction(final GraphSettings settings) {
+    this.settings = checkNotNull(settings);
   }
 
   @Override
   public void actionPerformed(final ActionEvent event) {
-    controller.switchViewPanel(EDiffViewMode.COMBINED_VIEW);
+    settings.setDiffViewMode(EDiffViewMode.COMBINED_VIEW);
   }
 }

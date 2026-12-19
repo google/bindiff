@@ -35,6 +35,7 @@ public class MiscPanel extends JPanel {
   private static final int LABEL_WIDTH = 275;
   private static final int ROW_HEIGHT = 25;
   private static final int NUMBER_OF_ROWS = 4;
+  private static final int DEFAULT_ANIMATION_SPEED = 5;
 
   private final JCheckBox viewSynchronization = new JCheckBox();
 
@@ -45,6 +46,7 @@ public class MiscPanel extends JPanel {
   private final ESettingsDialogType dialogType;
 
   private final GraphSettings settings;
+  private int invalidAnimationSpeed;
 
   public MiscPanel(final String borderTitle, final ESettingsDialogType type) {
     this(borderTitle, type, null);
@@ -94,8 +96,7 @@ public class MiscPanel extends JPanel {
 
     setCurrentValues();
 
-    final int rows =
-        dialogType != ESettingsDialogType.GRAPH_VIEW_SETTINGS ? NUMBER_OF_ROWS : NUMBER_OF_ROWS - 1;
+    final int rows = dialogType != ESettingsDialogType.GRAPH_VIEW_SETTINGS ? NUMBER_OF_ROWS : 2;
 
     final JPanel panel = new JPanel(new GridLayout(rows, 1, 5, 5));
     panel.setBorder(new TitledBorder(borderTitle));
@@ -112,13 +113,20 @@ public class MiscPanel extends JPanel {
     final JPanel animationSpeedPanel =
         GuiUtils.createHorizontalNamedComponentPanel(
             "Animation speed", LABEL_WIDTH, animationSpeed, ROW_HEIGHT);
-    layoutAnimation.addItemListener(e -> animationSpeed.setEnabled(layoutAnimation.isSelected()));
+    layoutAnimation.addItemListener(
+        e -> {
+          invalidAnimationSpeed = 0;
+          animationSpeed.setEnabled(layoutAnimation.isSelected());
+        });
     panel.add(animationSpeedPanel);
 
     add(panel, BorderLayout.NORTH);
   }
 
   public int getAnimationSpeed() {
+    if (invalidAnimationSpeed != 0 && animationSpeed.getValue() == DEFAULT_ANIMATION_SPEED) {
+      return invalidAnimationSpeed;
+    }
     return layoutAnimation.isSelected() ? animationSpeed.getValue() : 0;
   }
 
@@ -133,6 +141,9 @@ public class MiscPanel extends JPanel {
 
     final int speed = getAnimationSpeed(config);
     layoutAnimation.setSelected(speed > 0);
-    animationSpeed.setValue(speed);
+    animationSpeed.setValue(speed >= 1 && speed <= 10 ? speed : DEFAULT_ANIMATION_SPEED);
+    animationSpeed.setEnabled(layoutAnimation.isSelected());
+    // Do not silently clamp an invalid stored value when the dialog is accepted unchanged.
+    invalidAnimationSpeed = speed < 0 || speed > 10 ? speed : 0;
   }
 }

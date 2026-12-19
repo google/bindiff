@@ -22,8 +22,6 @@ import com.google.security.zynamics.bindiff.config.BinDiffConfig;
 import com.google.security.zynamics.bindiff.database.MatchesDatabase;
 import com.google.security.zynamics.bindiff.enums.EFunctionType;
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.graph.CombinedGraph;
-import com.google.security.zynamics.bindiff.graph.nodes.CombinedDiffNode;
 import com.google.security.zynamics.bindiff.gui.dialogs.AddDiffDialog;
 import com.google.security.zynamics.bindiff.gui.dialogs.NewDiffDialog;
 import com.google.security.zynamics.bindiff.gui.dialogs.NewWorkspaceDialog;
@@ -33,17 +31,15 @@ import com.google.security.zynamics.bindiff.gui.dialogs.directorydiff.DirectoryD
 import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.InitialCallGraphSettingsDialog;
 import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.InitialFlowGraphSettingsDialog;
 import com.google.security.zynamics.bindiff.gui.dialogs.mainsettings.MainSettingsDialog;
-import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelFunctions;
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
-import com.google.security.zynamics.bindiff.gui.tabpanels.detachedviewstabpanel.FunctionDiffViewTabPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.implementations.DirectoryDiffImplementation;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.implementations.NewDiffImplementation;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.projecttree.WorkspaceTree;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.projecttree.treenodes.AbstractTreeNode;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.projecttree.treenodes.AllFunctionDiffViewsNode;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.projecttree.treenodes.FunctionDiffViewsNode;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.gui.window.MainWindow;
 import com.google.security.zynamics.bindiff.io.matches.DiffRequestMessage;
 import com.google.security.zynamics.bindiff.project.Workspace;
@@ -56,9 +52,8 @@ import com.google.security.zynamics.bindiff.project.diff.DiffLoader;
 import com.google.security.zynamics.bindiff.project.diff.FlowGraphViewLoader;
 import com.google.security.zynamics.bindiff.project.diff.FunctionDiffViewLoader;
 import com.google.security.zynamics.bindiff.project.matches.DiffMetadata;
-import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedFunction;
+import com.google.security.zynamics.bindiff.project.matches.FunctionDiffMetadata;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
-import com.google.security.zynamics.bindiff.project.userview.CallGraphViewData;
 import com.google.security.zynamics.bindiff.resources.Constants;
 import com.google.security.zynamics.bindiff.utils.BinDiffFileUtils;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
@@ -100,13 +95,9 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
     super(window, workspace);
   }
 
-  private boolean closeViews(List<ViewTabPanel> viewsToSave, List<ViewTabPanel> viewsToClose) {
-    for (ViewTabPanel viewPanel : viewsToSave) {
-      viewPanel
-          .getController()
-          .getTabPanelManager()
-          .getTabbedPane()
-          .setSelectedComponent(viewPanel);
+  private boolean closeViews(List<GraphViewTab> viewsToSave, List<GraphViewTab> viewsToClose) {
+    for (GraphViewTab viewPanel : viewsToSave) {
+      getMainWindow().getController().getTabPanelManager().selectTab(viewPanel);
 
       Diff diff = viewPanel.getDiff();
       int answer =
@@ -119,7 +110,7 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
 
       switch (answer) {
         case JOptionPane.YES_OPTION:
-          if (viewPanel.getController().closeView(true)) {
+          if (viewPanel.closeView(true)) {
             break;
           }
           return false;
@@ -131,19 +122,19 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
       }
     }
 
-    for (ViewTabPanel view : viewsToClose) {
-      view.getController().closeView(false);
+    for (GraphViewTab view : viewsToClose) {
+      view.closeView(false);
     }
 
     return true;
   }
 
-  public void closeViews(Set<ViewTabPanel> views) {
-    List<ViewTabPanel> viewsToSave = new ArrayList<>();
-    List<ViewTabPanel> viewsToClose = new ArrayList<>();
+  public void closeViews(Set<GraphViewTab> views) {
+    List<GraphViewTab> viewsToSave = new ArrayList<>();
+    List<GraphViewTab> viewsToClose = new ArrayList<>();
 
-    for (ViewTabPanel viewPanel : views) {
-      if (viewPanel.getController().hasChanged()) {
+    for (GraphViewTab viewPanel : views) {
+      if (viewPanel.hasChanged()) {
         if (viewPanel.getDiff().isFunctionDiff()) {
           viewsToSave.add(0, viewPanel);
         } else {
@@ -308,8 +299,8 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
 
   private void loadWorkspace(File workspaceFile, boolean showProgressDialog) {
     try {
-      if (getWorkspace().isLoaded()) {
-        getWorkspace().closeWorkspace();
+      if (getWorkspace().isLoaded() && !closeWorkspace()) {
+        return;
       }
 
       Workspace workspace = getWorkspace();
@@ -365,10 +356,8 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
 
       loadWorkspace(workspaceFile, true);
 
-      // TODO(cblichmann): Ensure that a new default workspace can only be set after it has been
-      //                   loaded successfully.
-      // Set default workspace?
-      if (openFileDlg.isSelectedCheckBox()) {
+      if (openFileDlg.isSelectedCheckBox()
+          && workspaceFile.equals(getWorkspace().getWorkspaceFile())) {
         BinDiffConfig.getInstance()
             .getMainSettings()
             .setDefaultWorkspace(workspaceFile.getAbsolutePath());
@@ -455,11 +444,11 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
   }
 
   public boolean closeDiffs(Set<Diff> diffs) {
-    List<ViewTabPanel> viewsToSave = new ArrayList<>();
-    List<ViewTabPanel> viewsToClose = new ArrayList<>();
+    List<GraphViewTab> viewsToSave = new ArrayList<>();
+    List<GraphViewTab> viewsToClose = new ArrayList<>();
 
-    for (ViewTabPanel viewPanel : getOpenViews(diffs)) {
-      if (viewPanel.getController().hasChanged()) {
+    for (GraphViewTab viewPanel : getOpenViews(diffs)) {
+      if (viewPanel.hasChanged()) {
         if (viewPanel.getDiff().isFunctionDiff()) {
           viewsToSave.add(0, viewPanel);
         } else {
@@ -482,6 +471,12 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
 
   public boolean closeWorkspace() {
     Set<Diff> diffsToClose = new HashSet<>(getWorkspace().getDiffList());
+    // A standalone function view can have pending edits before its first Save As.
+    for (var tab : getMainWindow().getController().getTabPanelManager().getViewTabPanels()) {
+      if (tab.hasChanged()) {
+        diffsToClose.add(tab.getDiff());
+      }
+    }
 
     if (!closeDiffs(diffsToClose)) {
       return false;
@@ -584,11 +579,11 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
     }
   }
 
-  public LinkedHashSet<ViewTabPanel> getOpenViews(Set<Diff> diffs) {
-    var openViews = new LinkedHashSet<ViewTabPanel>();
+  public LinkedHashSet<GraphViewTab> getOpenViews(Set<Diff> diffs) {
+    var openViews = new LinkedHashSet<GraphViewTab>();
 
     MainWindow window = getMainWindow();
-    for (ViewTabPanel viewPanel : window.getController().getTabPanelManager().getViewTabPanels()) {
+    for (GraphViewTab viewPanel : window.getController().getTabPanelManager().getViewTabPanels()) {
       // Only close views that belong to current diff
       Diff diff = viewPanel.getDiff();
       if (!diffs.contains(diff)) {
@@ -759,7 +754,7 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
     TabPanelManager tabPanelManager = window.getController().getTabPanelManager();
 
     // Create a new view
-    var loader = new CallGraphViewLoader(data, window, tabPanelManager, getWorkspace());
+    var loader = new CallGraphViewLoader(data, tabPanelManager);
 
     try {
       ProgressDialog.show(getMainWindow(), "Loading call graph diff", loader);
@@ -778,8 +773,7 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
         tabPanelManager.selectTabPanel(null, null, diff);
       } else {
         // Create a new view
-        var loader =
-            new CallGraphViewLoader(diff, getMainWindow(), tabPanelManager, getWorkspace());
+        var loader = new CallGraphViewLoader(diff, tabPanelManager);
 
         ProgressDialog.show(
             getMainWindow(), String.format("Loading call graph '%s'", diff.getDiffName()), loader);
@@ -813,7 +807,8 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
       var viewAddrs = new LinkedHashSet<Triple<Diff, IAddress, IAddress>>();
       viewAddrs.add(Triple.make(diff, primaryFunctionAddr, secondaryFunctionAddr));
 
-      var loader = new FlowGraphViewLoader(getMainWindow(), tabPanelMgr, getWorkspace(), viewAddrs);
+      var loader =
+          new FlowGraphViewLoader(tabPanelMgr, getWorkspace().getWorkspaceFile(), viewAddrs);
 
       ProgressDialog.show(
           getMainWindow(), String.format("Loading flow graph '%s'", diff.getDiffName()), loader);
@@ -862,7 +857,7 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
     try {
       // Create a new view
       var loader =
-          new FlowGraphViewLoader(getMainWindow(), tabPanelMgr, getWorkspace(), viewsAddrsToOpen);
+          new FlowGraphViewLoader(tabPanelMgr, getWorkspace().getWorkspaceFile(), viewsAddrsToOpen);
 
       ProgressDialog.show(getMainWindow(), "Loading flow graph views", loader);
 
@@ -887,7 +882,11 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
       TabPanelManager tabPanelManager = window.getController().getTabPanelManager();
 
       // create a new view or select the tab which contains the already opened view
-      var loader = new FunctionDiffViewLoader(data, window, tabPanelManager, getWorkspace());
+      var loader =
+          new FunctionDiffViewLoader(
+              data,
+              tabPanelManager,
+              getWorkspace().isLoaded() ? getWorkspace().getWorkspaceFile() : null);
       ProgressDialog.show(window, "Loading function diff", loader);
 
       if (data.getDiff() != null) {
@@ -906,34 +905,24 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
   public void openFunctionDiffView(MainWindow window, Diff diff) {
     checkArgument(diff.isFunctionDiff());
 
-    IAddress priFunctionAddr = diff.getCallGraph(ESide.PRIMARY).getNodes().get(0).getAddress();
-    IAddress secFunctionAddr = diff.getCallGraph(ESide.SECONDARY).getNodes().get(0).getAddress();
-    if (isImportThunkView(diff, priFunctionAddr, secFunctionAddr, true)) {
-      return;
-    }
-
-    // This cannot work because openFunctionDiffView(FunctionDiffSocketXmlData data)
-    // creates currently always a new Diff object.
     TabPanelManager tabPanelMgr = window.getController().getTabPanelManager();
-    for (TabPanel tabPanel : tabPanelMgr) {
-      if (tabPanel instanceof FunctionDiffViewTabPanel) {
-        FunctionDiffViewTabPanel functionDiffTabPanel = (FunctionDiffViewTabPanel) tabPanel;
-        Diff curDiff = functionDiffTabPanel.getView().getGraphs().getDiff();
-
-        if (curDiff == diff) {
-          tabPanelMgr.getTabbedPane().setSelectedComponent(tabPanel);
-
-          return;
-        }
+    for (GraphViewTab tab : tabPanelMgr.getViewTabPanels(true)) {
+      if (tab.getDiff() == diff) {
+        tabPanelMgr.selectTab(tab);
+        return;
       }
     }
 
-    var socketData = new DiffRequestMessage(diff);
-    socketData.setBinExportPath(diff.getExportFile(ESide.PRIMARY).getPath(), ESide.PRIMARY);
-    socketData.setBinExportPath(diff.getExportFile(ESide.SECONDARY).getPath(), ESide.SECONDARY);
-    socketData.setMatchesDBPath(diff.getMatchesDatabase().getPath());
-
-    openFunctionDiffView(socketData);
+    // A workspace can list saved views before their call graphs have been loaded.
+    var metadata = (FunctionDiffMetadata) diff.getMetadata();
+    if (metadata.getFunctionType(ESide.PRIMARY) == EFunctionType.IMPORTED
+        && metadata.getFunctionType(ESide.SECONDARY) == EFunctionType.IMPORTED) {
+      CMessageBox.showInformation(
+          getMainWindow(),
+          "Cannot open matched import thunk view since it doesn't contain any code.");
+      return;
+    }
+    openFunctionDiffView(new DiffRequestMessage(diff));
   }
 
   public boolean saveDescription(Diff diff, String description) {
@@ -964,33 +953,16 @@ public final class WorkspaceTabPanelFunctions extends TabPanelFunctions {
   }
 
   public void showInCallGraph(Diff diff, Set<Pair<IAddress, IAddress>> viewAddrPairs) {
+    TabPanelManager tabPanelMgr = getMainWindow().getController().getTabPanelManager();
     if (!diff.getViewManager().containsView(null, null)) {
       openCallGraphView(getMainWindow(), diff);
     } else {
-      TabPanelManager tabPanelMgr = getMainWindow().getController().getTabPanelManager();
       tabPanelMgr.selectTabPanel(null, null, diff);
     }
 
-    var nodesToSelect = new ArrayList<CombinedDiffNode>();
-    var nodesToUnselect = new ArrayList<CombinedDiffNode>();
-
-    CallGraphViewData viewData = diff.getViewManager().getCallGraphViewData(diff);
-    if (viewData != null) {
-      CombinedGraph combinedGraph = viewData.getGraphs().getCombinedGraph();
-
-      for (CombinedDiffNode node : combinedGraph.getNodes()) {
-        RawCombinedFunction function = (RawCombinedFunction) node.getRawNode();
-
-        IAddress priAddr = function.getAddress(ESide.PRIMARY);
-        IAddress secAddr = function.getAddress(ESide.SECONDARY);
-        if (viewAddrPairs.contains(Pair.make(priAddr, secAddr))) {
-          nodesToSelect.add(node);
-        } else {
-          nodesToUnselect.add(node);
-        }
-      }
-
-      combinedGraph.selectNodes(nodesToSelect, nodesToUnselect);
+    GraphViewTab tab = tabPanelMgr.getTabPanel(null, null, diff);
+    if (tab != null) {
+      tab.getController().selectFunctions(viewAddrPairs);
     }
   }
 

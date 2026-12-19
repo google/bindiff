@@ -18,7 +18,6 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.graph.settings.GraphLayoutSettings;
 import com.google.security.zynamics.bindiff.graph.settings.GraphMouseSettings;
-import com.google.security.zynamics.bindiff.graph.settings.GraphProximityBrowsingSettings;
 import com.google.security.zynamics.bindiff.graph.settings.GraphSettings;
 import com.google.security.zynamics.bindiff.gui.dialogs.BaseDialog;
 import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.panels.CircularLayoutPanel;
@@ -28,6 +27,7 @@ import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.panels.Hie
 import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.panels.MiscPanel;
 import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.panels.OrthogonalLayoutPanel;
 import com.google.security.zynamics.bindiff.gui.dialogs.graphsettings.panels.ProximityBrowsingPanel;
+import com.google.security.zynamics.zylib.gui.CMessageBox;
 import com.google.security.zynamics.zylib.gui.CPanelTwoButtons;
 import com.google.security.zynamics.zylib.gui.GuiHelper;
 import java.awt.BorderLayout;
@@ -40,133 +40,124 @@ import javax.swing.JTabbedPane;
 import javax.swing.border.EmptyBorder;
 
 public class GraphSettingsDialog extends BaseDialog implements ActionListener {
-  private static final int DIALOG_WIDTH = 630;
-  private static final int DIALOG_HEIGHT = 282;
+  private final Options options;
 
-  private final ProximityBrowsingPanel proximityBrowsingPanel;
-  private final EdgesPanel edgesPanel;
-  private final HierarchicalLayoutPanel hierarchicalLayoutPanel;
-  private final OrthogonalLayoutPanel orthogonalLayoutPanel;
-  private final CircularLayoutPanel circularLayoutPanel;
-  private final ControlsPanel controlsPanel;
-  private final MiscPanel miscPanel;
-
-  private final CPanelTwoButtons buttons = new CPanelTwoButtons(this, "Ok", "Cancel");
-
-  private final GraphSettings settings;
-
-  public GraphSettingsDialog(final Window parent, final GraphSettings settings) {
+  public GraphSettingsDialog(Window parent, GraphSettings settings) {
     super(parent, "Graph View Settings");
-
-    this.settings = checkNotNull(settings);
-
-    proximityBrowsingPanel =
-        new ProximityBrowsingPanel(
-            "Proximity Browsing", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
-    edgesPanel = new EdgesPanel("Edges", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
-    hierarchicalLayoutPanel =
-        new HierarchicalLayoutPanel(
-            "Hierarchical Layout", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
-    orthogonalLayoutPanel =
-        new OrthogonalLayoutPanel(
-            "Orthogonal Layout", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
-    circularLayoutPanel =
-        new CircularLayoutPanel(
-            "Circular Layout", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
-    controlsPanel =
-        new ControlsPanel("Controls", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
-    miscPanel = new MiscPanel("Miscellaneous", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
-
-    init();
-
+    options = new Options(settings);
+    var panel = new JPanel(new BorderLayout());
+    panel.setBorder(new EmptyBorder(1, 1, 1, 1));
+    panel.add(options, BorderLayout.CENTER);
+    panel.add(new CPanelTwoButtons(this, "Ok", "Cancel"), BorderLayout.SOUTH);
+    add(panel, BorderLayout.CENTER);
+    setMinimumSize(new Dimension(630, 282));
     pack();
-
-    setSize(DIALOG_WIDTH, DIALOG_HEIGHT);
-    setMinimumSize(new Dimension(DIALOG_WIDTH, DIALOG_HEIGHT));
-
     GuiHelper.centerChildToParent(parent, this, true);
   }
 
-  private void applySettings() {
-    final GraphLayoutSettings layoutSettings = settings.getLayoutSettings();
-
-    layoutSettings.setVisibilityWarningThreshold(
-        proximityBrowsingPanel.getVisibilityWarningThreshold());
-
-    final GraphProximityBrowsingSettings proximitySettings = settings.getProximitySettings();
-    proximitySettings.setAutoProximityBrowsingActivationThreshold(
-        proximityBrowsingPanel.getAutoProximityBrowsingActivationThreshold());
-    proximitySettings.setProximityBrowsingChildren(
-        proximityBrowsingPanel.getProximityBrowsingChildDepth());
-    proximitySettings.setProximityBrowsingParents(
-        proximityBrowsingPanel.getProximityBrowsingParentDepth());
-
-    settings.setDrawBends(edgesPanel.getDrawBends());
-
-    layoutSettings.setHierarchicalOrthogonalEdgeRouting(
-        hierarchicalLayoutPanel.getOrthogonalEdgeRouting());
-    layoutSettings.setHierarchicOrientation(hierarchicalLayoutPanel.getLayoutOrientation());
-    layoutSettings.setMinimumHierarchicLayerDistance(
-        hierarchicalLayoutPanel.getMinimumLayerDistance());
-    layoutSettings.setMinimumHierarchicNodeDistance(
-        hierarchicalLayoutPanel.getMinimumNodeDistance());
-
-    layoutSettings.setOrthogonalLayoutStyle(orthogonalLayoutPanel.getOrthogonalLayoutStyle());
-    layoutSettings.setOrthogonalLayoutOrientation(orthogonalLayoutPanel.getOrthogonalOrientation());
-    layoutSettings.setMinimumOrthogonalNodeDistance(orthogonalLayoutPanel.getMinimumNodeDistance());
-
-    layoutSettings.setCircularLayoutStyle(circularLayoutPanel.getCircularLayoutStyle());
-    layoutSettings.setMinimumCircularNodeDistance(circularLayoutPanel.getMinimumNodeDistance());
-
-    settings.setShowScrollbars(controlsPanel.getShowScrollbars());
-    final GraphMouseSettings mouseSettings = settings.getMouseSettings();
-    mouseSettings.setMouseWheelAction(controlsPanel.getMouseWheelBehavior());
-    mouseSettings.setZoomSensitivity(controlsPanel.getZoomSensitivity());
-    mouseSettings.setScrollSensitivity(controlsPanel.getScrollSensitivity());
-
-    settings.getDisplaySettings().setAnimationSpeed(miscPanel.getAnimationSpeed());
-
-    settings.getLayoutSettings().updateLayouter();
-  }
-
-  private void init() {
-    final JTabbedPane tabs = new JTabbedPane();
-    tabs.addTab("Browsing", proximityBrowsingPanel);
-    tabs.addTab("Edges", edgesPanel);
-    tabs.addTab("Hierarchical", hierarchicalLayoutPanel);
-    tabs.addTab("Orthogonal", orthogonalLayoutPanel);
-    tabs.addTab("Circular", circularLayoutPanel);
-    tabs.addTab("Controls", controlsPanel);
-    tabs.addTab("Misc", miscPanel);
-
-    final JPanel panel = new JPanel(new BorderLayout());
-
-    panel.setBorder(new EmptyBorder(1, 1, 1, 1));
-
-    panel.add(tabs, BorderLayout.CENTER);
-    panel.add(buttons, BorderLayout.SOUTH);
-
-    add(panel, BorderLayout.CENTER);
-  }
-
   @Override
-  public void setVisible(final boolean visible) {
-    proximityBrowsingPanel.setCurrentValues();
-    edgesPanel.setCurrentValues();
-    hierarchicalLayoutPanel.setCurrentValues();
-    orthogonalLayoutPanel.setCurrentValues();
-    circularLayoutPanel.setCurrentValues();
-    controlsPanel.setCurrentValues();
-    miscPanel.setCurrentValues();
-
-    super.setVisible(visible);
-  }
-
-  @Override
-  public void actionPerformed(ActionEvent e) {
-    if (e.getActionCommand().equals("Ok")) {
-      applySettings();
+  public void actionPerformed(ActionEvent event) {
+    if ("Ok".equals(event.getActionCommand()) && !options.applySettings()) {
+      CMessageBox.showWarning(
+          this,
+          "Use positive whole numbers for layout distances, a nonnegative warning threshold,"
+              + " and an animation speed from 0 to 10.");
+      return;
     }
     dispose();
+  }
+
+  static final class Options extends JTabbedPane {
+    private final GraphSettings settings;
+    private final HierarchicalLayoutPanel hierarchicalLayoutPanel;
+    private final OrthogonalLayoutPanel orthogonalLayoutPanel;
+    private final CircularLayoutPanel circularLayoutPanel;
+    private final ControlsPanel controlsPanel;
+    private final EdgesPanel edgesPanel;
+    private final ProximityBrowsingPanel browsing;
+    private final MiscPanel miscPanel;
+
+    Options(GraphSettings settings) {
+      this.settings = checkNotNull(settings);
+      hierarchicalLayoutPanel =
+          new HierarchicalLayoutPanel(
+              "Hierarchical Layout", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
+      orthogonalLayoutPanel =
+          new OrthogonalLayoutPanel(
+              "Orthogonal Layout", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
+      circularLayoutPanel =
+          new CircularLayoutPanel(
+              "Circular Layout", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
+      controlsPanel =
+          new ControlsPanel("Controls", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
+
+      edgesPanel = new EdgesPanel("Edges", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
+      browsing =
+          new ProximityBrowsingPanel(
+              "Proximity Browsing", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
+      miscPanel = new MiscPanel("Miscellaneous", ESettingsDialogType.GRAPH_VIEW_SETTINGS, settings);
+
+      addTab("Hierarchical", hierarchicalLayoutPanel);
+      addTab("Orthogonal", orthogonalLayoutPanel);
+      addTab("Circular", circularLayoutPanel);
+      addTab("Controls", controlsPanel);
+      addTab("Edges", edgesPanel);
+      addTab("Browsing", browsing);
+      addTab("Miscellaneous", miscPanel);
+    }
+
+    boolean applySettings() {
+      // Read all fields before publishing any changes to the live graph listeners.
+      final int layer, node, grid, spacing, warning, animationSpeed;
+      try {
+        layer = hierarchicalLayoutPanel.getMinimumLayerDistance();
+        node = hierarchicalLayoutPanel.getMinimumNodeDistance();
+        grid = orthogonalLayoutPanel.getMinimumNodeDistance();
+        spacing = circularLayoutPanel.getMinimumNodeDistance();
+        warning = browsing.getVisibilityWarningThreshold();
+        animationSpeed = miscPanel.getAnimationSpeed();
+      } catch (NumberFormatException invalidDistance) {
+        return false;
+      }
+      if (layer < 1
+          || node < 1
+          || grid < 1
+          || spacing < 1
+          || warning < 0
+          || animationSpeed < 0
+          || animationSpeed > 10) {
+        return false;
+      }
+      final GraphLayoutSettings layoutSettings = settings.getLayoutSettings();
+      layoutSettings.setHierarchicalOrthogonalEdgeRouting(
+          hierarchicalLayoutPanel.getOrthogonalEdgeRouting());
+      layoutSettings.setHierarchicOrientation(hierarchicalLayoutPanel.getLayoutOrientation());
+      layoutSettings.setMinimumHierarchicLayerDistance(layer);
+      layoutSettings.setMinimumHierarchicNodeDistance(node);
+
+      layoutSettings.setOrthogonalLayoutStyle(orthogonalLayoutPanel.getOrthogonalLayoutStyle());
+      layoutSettings.setOrthogonalLayoutOrientation(
+          orthogonalLayoutPanel.getOrthogonalOrientation());
+      layoutSettings.setMinimumOrthogonalNodeDistance(grid);
+
+      layoutSettings.setCircularLayoutStyle(circularLayoutPanel.getCircularLayoutStyle());
+      layoutSettings.setMinimumCircularNodeDistance(spacing);
+
+      settings.setDrawBends(edgesPanel.getDrawBends());
+      settings.setShowScrollbars(controlsPanel.getShowScrollbars());
+      settings.getDisplaySettings().setAnimationSpeed(animationSpeed);
+      final GraphMouseSettings mouseSettings = settings.getMouseSettings();
+      mouseSettings.setMouseWheelAction(controlsPanel.getMouseWheelBehavior());
+      mouseSettings.setZoomSensitivity(controlsPanel.getZoomSensitivity());
+      mouseSettings.setScrollSensitivity(controlsPanel.getScrollSensitivity());
+
+      layoutSettings.setVisibilityWarningThreshold(warning);
+      settings
+          .getProximitySettings()
+          .setProximityBrowsingDepths(
+              browsing.getProximityBrowsingParentDepth(),
+              browsing.getProximityBrowsingChildDepth());
+      return true;
+    }
   }
 }

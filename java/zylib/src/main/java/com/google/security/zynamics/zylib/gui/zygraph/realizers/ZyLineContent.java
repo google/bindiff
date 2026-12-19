@@ -403,6 +403,11 @@ public class ZyLineContent {
     return m_text;
   }
 
+  /** Read-only view of the display text, including its font, colors and diff backgrounds. */
+  public AttributedCharacterIterator getStyledText() {
+    return m_atext.getIterator();
+  }
+
   public String getText(final IZyEditableObject editabeObject) {
     Preconditions.checkNotNull(editabeObject, "Error: editabeObject argument can not be null");
 

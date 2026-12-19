@@ -81,21 +81,12 @@ public class WorkspaceDatabase extends SqliteDatabase {
 
   public void saveWorkspace(final Workspace workspace) throws SQLException {
     connection.setAutoCommit(false);
-    try (final PreparedStatement statement1 = connection.prepareStatement("DELETE FROM diffs")) {
-      statement1.executeUpdate();
-      connection.commit();
-    } catch (final SQLException e) {
-      connection.rollback();
-      throw new SQLException(
-          "Failed to write to workspace file. Couldn't delete old entries: " + e.getMessage(), e);
-    } finally {
-      connection.setAutoCommit(true);
-    }
-
-    connection.setAutoCommit(false);
-    try (final PreparedStatement statement =
-        connection.prepareStatement(
-            "INSERT INTO diffs (matchesDbPath, isfunctiondiff) VALUES (?, ?)")) {
+    // A failed insert must not erase the previously saved list.
+    try (PreparedStatement clear = connection.prepareStatement("DELETE FROM diffs");
+        PreparedStatement statement =
+            connection.prepareStatement(
+                "INSERT INTO diffs (matchesDbPath, isfunctiondiff) VALUES (?, ?)")) {
+      clear.executeUpdate();
       final String workspaceRoot = FileUtils.ensureTrailingSlash(workspace.getWorkspaceDirPath());
       for (final Diff diff : workspace.getDiffList()) {
         String matchesDbPath = diff.getMatchesDatabase().getAbsolutePath();
@@ -109,12 +100,21 @@ public class WorkspaceDatabase extends SqliteDatabase {
       }
       statement.executeBatch();
       connection.commit();
-    } catch (final SQLException e) {
-      connection.rollback();
-      throw new SQLException(
-          "Failed to save workspace file. Couldn't write new entries: " + e.getMessage(), e);
-    } finally {
-      connection.setAutoCommit(true);
+    } catch (SQLException | RuntimeException | Error failure) {
+      // Switching back to auto-commit before a successful rollback would commit the DELETE.
+      try {
+        connection.rollback();
+        connection.setAutoCommit(true);
+      } catch (SQLException cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      if (failure instanceof SQLException) {
+        throw new SQLException(
+            "Failed to save workspace file. Couldn't write new entries: " + failure.getMessage(),
+            failure);
+      }
+      throw failure;
     }
+    connection.setAutoCommit(true);
   }
 }

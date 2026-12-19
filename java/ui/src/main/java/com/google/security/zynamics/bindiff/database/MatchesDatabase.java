@@ -14,7 +14,6 @@
 
 package com.google.security.zynamics.bindiff.database;
 
-import com.google.common.flogger.FluentLogger;
 import com.google.security.zynamics.bindiff.enums.EFunctionType;
 import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.io.BinExport2Reader;
@@ -41,13 +40,14 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 public class MatchesDatabase extends SqliteDatabase {
-  private static final FluentLogger logger = FluentLogger.forEnclosingClass();
-
   public static final int UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID = -1;
 
   private static final int DEFAULT_FILE_TABLE_COLUMN_COUNT = 13;
@@ -60,46 +60,72 @@ public class MatchesDatabase extends SqliteDatabase {
     super(matchesDatabase);
   }
 
-  private void addBasicBlockMatches(FunctionMatchData functionMatch) throws SQLException {
-    int functionMatchId = getFunctionMatchId(functionMatch);
-    int maxBasicBlockId = getNextBasicBlockMatchId();
+  // The in-memory model does not carry the per-pair evaluation flag.
+  private Set<AddressPair> evaluatedPairs(int functionId) throws SQLException {
+    var pairs = new HashSet<AddressPair>();
+    try (var statement =
+        connection.prepareStatement(
+            "SELECT address1, address2 FROM basicblock WHERE functionid = ? AND evaluate")) {
+      statement.setInt(1, functionId);
+      try (var result = statement.executeQuery()) {
+        while (result.next()) {
+          pairs.add(new AddressPair(result.getLong(1), result.getLong(2)));
+        }
+      }
+    }
+    return pairs;
+  }
+
+  private int addBasicBlockMatches(
+      int functionMatchId, FunctionMatchData functionMatch, Set<AddressPair> evaluated)
+      throws SQLException {
+    if (functionMatch.getBasicBlockMatches().isEmpty()) {
+      return UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID;
+    }
+    long nextId = getNextBasicBlockMatchId();
+    int manualMatchAlgoId = UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID;
 
     try (PreparedStatement basicBlockStatement =
             connection.prepareStatement("INSERT INTO basicblock VALUES (?, ?, ?, ?, ?, ?)");
         PreparedStatement instructionStatement =
             connection.prepareStatement("INSERT INTO instruction VALUES (?, ?, ?)")) {
-      int manualMatchAlgoId = getAlgorithmIdForManuallyMatchedBasicBlocks();
       for (BasicBlockMatchData basicBlockMatch : functionMatch.getBasicBlockMatches()) {
         int matchAlgoId = basicBlockMatch.getAlgorithmId();
+        boolean manual = matchAlgoId == UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID;
+        if (manual) {
+          if (manualMatchAlgoId == UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID) {
+            manualMatchAlgoId = getAlgorithmIdForManuallyMatchedBasicBlocks();
+          }
+          matchAlgoId = manualMatchAlgoId;
+        }
 
-        basicBlockStatement.setInt(1, maxBasicBlockId);
+        long primary = basicBlockMatch.getAddress(ESide.PRIMARY);
+        long secondary = basicBlockMatch.getAddress(ESide.SECONDARY);
+        basicBlockStatement.setLong(1, nextId);
         basicBlockStatement.setInt(2, functionMatchId);
-        basicBlockStatement.setLong(3, basicBlockMatch.getAddress(ESide.PRIMARY));
-        basicBlockStatement.setLong(4, basicBlockMatch.getAddress(ESide.SECONDARY));
-        basicBlockStatement.setInt(
-            5,
-            matchAlgoId == UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID
-                ? manualMatchAlgoId
-                : matchAlgoId);
-        basicBlockStatement.setInt(
-            6, matchAlgoId == UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID ? 1 : 0);
+        basicBlockStatement.setLong(3, primary);
+        basicBlockStatement.setLong(4, secondary);
+        basicBlockStatement.setInt(5, matchAlgoId);
+        basicBlockStatement.setBoolean(
+            6, manual || evaluated.contains(new AddressPair(primary, secondary)));
 
         basicBlockStatement.addBatch();
 
         for (InstructionMatchData instructionMatch : basicBlockMatch.getInstructionMatches()) {
-          instructionStatement.setInt(1, maxBasicBlockId);
+          instructionStatement.setLong(1, nextId);
           instructionStatement.setLong(2, instructionMatch.getAddress(ESide.PRIMARY));
           instructionStatement.setLong(3, instructionMatch.getAddress(ESide.SECONDARY));
 
           instructionStatement.addBatch();
         }
 
-        maxBasicBlockId++;
+        nextId++;
       }
 
       basicBlockStatement.executeBatch();
       instructionStatement.executeBatch();
     }
+    return manualMatchAlgoId;
   }
 
   private void alterFileTable() throws SQLException {
@@ -153,36 +179,33 @@ public class MatchesDatabase extends SqliteDatabase {
     return 0;
   }
 
-  private void deleteBasicBlockMatches(long priFunctionAddr, long secFunctionAddr)
-      throws SQLException {
-    // Use subqueries instead of reading IDs back into Java.
-    try (PreparedStatement deleteInstructions =
-        connection.prepareStatement(
-            "DELETE FROM instruction WHERE basicblockid IN ("
-                + "SELECT basicblock.id FROM function "
-                + "INNER JOIN basicblock ON basicblock.functionid = function.id "
-                + "WHERE function.address1 = ? AND function.address2 = ?)")) {
-      deleteInstructions.setLong(1, priFunctionAddr);
-      deleteInstructions.setLong(2, secFunctionAddr);
-      deleteInstructions.executeUpdate();
-    }
-
-    try (PreparedStatement deleteBasicBlocks =
-        connection.prepareStatement(
-            "DELETE FROM basicblock WHERE functionid IN ("
-                + "SELECT id FROM function WHERE address1 = ? AND address2 = ?)")) {
-      deleteBasicBlocks.setLong(1, priFunctionAddr);
-      deleteBasicBlocks.setLong(2, secFunctionAddr);
-      deleteBasicBlocks.executeUpdate();
+  private void deleteBasicBlockMatches(int functionId) throws SQLException {
+    try (PreparedStatement instructions =
+            connection.prepareStatement(
+                "DELETE FROM instruction WHERE basicblockid IN (SELECT id FROM basicblock WHERE"
+                    + " functionid = ?)");
+        PreparedStatement blocks =
+            connection.prepareStatement("DELETE FROM basicblock WHERE functionid = ?")) {
+      instructions.setInt(1, functionId);
+      instructions.executeUpdate();
+      blocks.setInt(1, functionId);
+      blocks.executeUpdate();
     }
   }
 
   private int getAlgorithmIdForManuallyMatchedBasicBlocks() throws SQLException {
     try (PreparedStatement statement =
-            connection.prepareStatement("SELECT MAX(id) AS maxid FROM basicblockalgorithm");
+            connection.prepareStatement(
+                "SELECT id FROM basicblockalgorithm WHERE name = 'basicblock: manual'");
         ResultSet result = statement.executeQuery()) {
-      result.next();
-      return result.getInt("maxid");
+      if (!result.next()) {
+        throw new SQLException("No manual block match algorithm in the matches database.");
+      }
+      int id = result.getInt(1);
+      if (result.next()) {
+        throw new SQLException("The manual block match algorithm is not unique.");
+      }
+      return id;
     }
   }
 
@@ -194,17 +217,26 @@ public class MatchesDatabase extends SqliteDatabase {
       statement.setLong(1, functionMatch.getAddress(ESide.PRIMARY));
       statement.setLong(2, functionMatch.getAddress(ESide.SECONDARY));
 
-      ResultSet result = statement.executeQuery();
-      return result.next() ? result.getInt(1) : -1;
+      try (ResultSet result = statement.executeQuery()) {
+        if (!result.next()) {
+          throw new SQLException("The function pair is no longer in the matches database.");
+        }
+        int id = result.getInt(1);
+        if (result.next()) {
+          throw new SQLException("The function pair is not unique.");
+        }
+        return id;
+      }
     }
   }
 
-  private int getNextBasicBlockMatchId() throws SQLException {
+  private long getNextBasicBlockMatchId() throws SQLException {
     try (PreparedStatement statement =
             connection.prepareStatement(
                 "SELECT COALESCE(MAX(id) + 1, 1) AS maxid FROM basicblock");
         ResultSet result = statement.executeQuery()) {
-      return result.next() ? result.getInt(1) : -1;
+      result.next();
+      return result.getLong(1);
     }
   }
 
@@ -231,21 +263,26 @@ public class MatchesDatabase extends SqliteDatabase {
     }
   }
 
-  private void setFunctionMatchCounts(
-      long priFunctionAddr, long secFunctionAddr, FunctionMatchData functionMatch)
+  private void setFunctionMatchCounts(int functionId, FunctionMatchData functionMatch)
       throws SQLException {
     try (PreparedStatement statement =
         connection.prepareStatement(
-            "UPDATE function SET basicblocks = ?, edges = ?, instructions = ?"
-                + "WHERE address1 = ? and address2 = ?")) {
-
+            "UPDATE function SET basicblocks = ?, edges = ?, instructions = ? WHERE id = ?")) {
       statement.setInt(1, functionMatch.getSizeOfMatchedBasicBlocks());
       statement.setInt(2, functionMatch.getSizeOfMatchedJumps());
       statement.setInt(3, functionMatch.getSizeOfMatchedInstructions());
-      statement.setLong(4, priFunctionAddr);
-      statement.setLong(5, secFunctionAddr);
+      statement.setInt(4, functionId);
+      if (statement.executeUpdate() != 1) {
+        throw new SQLException("Could not update the function pair counts.");
+      }
+    }
+  }
 
-      statement.executeUpdate();
+  /** Snapshot through SQLite, including any committed data still in the write-ahead log. */
+  public void snapshot(File destination) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement("VACUUM INTO ?")) {
+      statement.setString(1, destination.getAbsolutePath());
+      statement.execute();
     }
   }
 
@@ -369,7 +406,7 @@ public class MatchesDatabase extends SqliteDatabase {
                 + "instruction.address2 AS secInstructionAddr FROM function "
                 + "INNER JOIN basicblock ON basicblock.functionid = function.id "
                 + "INNER JOIN basicblockalgorithm ON basicblockalgorithm.id = basicblock.algorithm "
-                // Left join because matched basic blocks must NOT have matched instructions.
+                // A matched block can have no matched instructions.
                 + "LEFT JOIN instruction ON basicblock.id = instruction.basicblockid "
                 + "WHERE function.address1 = ? AND function.address2 = ? "
                 + "ORDER BY priBasicBlockAddr, priInstructionAddr;")) {
@@ -378,66 +415,27 @@ public class MatchesDatabase extends SqliteDatabase {
       statement.setLong(2, functionMatch.getAddress(ESide.SECONDARY));
 
       var basicBlockMatches = new ArrayList<BasicBlockMatchData>();
-      var instructionMatches = new ArrayList<InstructionMatchData>();
-
-      ResultSet result = statement.executeQuery();
-
-      long lastPriBasicBlockAddr = 0;
-      long priBasicBlockAddr = 0;
-      long secBasicBlockAddr = 0;
-      int algorithm = 0;
-      long priInstructionAddr = 0;
-      long secInstructionAddr = 0;
-
-      while (result.next()) {
-        priBasicBlockAddr = result.getLong(1);
-
-        if (lastPriBasicBlockAddr != priBasicBlockAddr && !result.isFirst()) {
-          var instructionMachesBimap = new Matches<InstructionMatchData>(instructionMatches);
-          var basicBlockMatch =
-              new BasicBlockMatchData(
-                  lastPriBasicBlockAddr, secBasicBlockAddr, algorithm, instructionMachesBimap);
-          basicBlockMatches.add(basicBlockMatch);
-
-          instructionMatches = new ArrayList<>();
-
-          lastPriBasicBlockAddr = priBasicBlockAddr;
-          secBasicBlockAddr = result.getLong(2);
-          algorithm = result.getInt(3);
-        }
-
-        boolean wasNull = result.getObject(4) == null || result.getObject(5) == null;
-
-        if (!wasNull) {
-          priInstructionAddr = result.getLong(4);
-          secInstructionAddr = result.getLong(5);
-        }
-
-        if (result.isFirst()) {
-          secBasicBlockAddr = result.getLong(2);
-          algorithm = result.getInt(3);
-
-          lastPriBasicBlockAddr = priBasicBlockAddr;
-          instructionMatches = new ArrayList<>();
-        }
-
-        if (!wasNull) {
-          InstructionMatchData instructionMatchData =
-              new InstructionMatchData(priInstructionAddr, secInstructionAddr);
-          instructionMatches.add(instructionMatchData);
+      try (ResultSet result = statement.executeQuery()) {
+        boolean hasRow = result.next();
+        while (hasRow) {
+          long primary = result.getLong(1);
+          long secondary = result.getLong(2);
+          int algorithm = result.getInt(3);
+          var instructions = new ArrayList<InstructionMatchData>();
+          do {
+            if (result.getObject(4) != null && result.getObject(5) != null) {
+              instructions.add(new InstructionMatchData(result.getLong(4), result.getLong(5)));
+            }
+            hasRow = result.next();
+          } while (hasRow && result.getLong(1) == primary);
+          basicBlockMatches.add(
+              new BasicBlockMatchData(primary, secondary, algorithm, new Matches<>(instructions)));
         }
       }
-
-      var instructionMatchesBimap = new Matches<InstructionMatchData>(instructionMatches);
-      var basicBlockMatch =
-          new BasicBlockMatchData(
-              priBasicBlockAddr, secBasicBlockAddr, algorithm, instructionMatchesBimap);
-      basicBlockMatches.add(basicBlockMatch);
-
       functionMatch.loadBasicBlockMatches(basicBlockMatches);
     } catch (SQLException e) {
       throw new IOException(
-          "Couldn't read basic block and instruction matches.\n" + e.getMessage());
+          "Couldn't read basic block and instruction matches.\n" + e.getMessage(), e);
     }
   }
 
@@ -739,23 +737,158 @@ public class MatchesDatabase extends SqliteDatabase {
     }
   }
 
+  /** Load from the snapshot, rejecting a copy that disagrees with the open view. */
+  public void loadVerifiedBlockMatches(FunctionMatchData snapshot, FunctionMatchData open)
+      throws IOException {
+    loadBasicBlockMatches(snapshot);
+    if (snapshot.getSizeOfMatchedBasicBlocks() != open.getSizeOfMatchedBasicBlocks()
+        || snapshot.getSizeOfMatchedJumps() != open.getSizeOfMatchedJumps()
+        || snapshot.getSizeOfMatchedInstructions() != open.getSizeOfMatchedInstructions()
+        || !sameBlockMatches(open, snapshot, UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID)) {
+      throw new IOException("Block matches changed on disk. Reopen the view before saving.");
+    }
+  }
+
+  private static boolean sameBlockMatches(
+      FunctionMatchData expected, FunctionMatchData other, int manualAlgorithm) {
+    if (!expected.isLoaded()
+        || !other.isLoaded()
+        || expected.getBasicBlockMatches().size() != other.getBasicBlockMatches().size()) {
+      return false;
+    }
+    for (var block : expected.getBasicBlockMatches()) {
+      var peer = other.getBasicBlockMatch(block.getIAddress(ESide.PRIMARY), ESide.PRIMARY);
+      if (peer == null
+          || block.getAddress(ESide.SECONDARY) != peer.getAddress(ESide.SECONDARY)
+          || (block.getAlgorithmId() == UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID
+                  ? manualAlgorithm
+                  : block.getAlgorithmId())
+              != peer.getAlgorithmId()
+          || block.getSizeOfMatchedInstructions() != peer.getSizeOfMatchedInstructions()) {
+        return false;
+      }
+      for (var instruction : block.getInstructionMatches()) {
+        if (!instruction
+            .getIAddress(ESide.SECONDARY)
+            .equals(peer.getSecondaryInstructionAddr(instruction.getIAddress(ESide.PRIMARY)))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private void checkStoredMatch(int id, DiffMetadata metadata, FunctionMatchData expected)
+      throws SQLException {
+    // Check on the same connection and transaction as the replacement. Addresses alone
+    // cannot distinguish another export or edits made since this tab loaded.
+    try (var statement =
+        connection.prepareStatement(
+            "SELECT basicblocks, edges, instructions, (SELECT hash FROM file WHERE id=1),"
+                + " (SELECT hash FROM file WHERE id=2) FROM function WHERE id=?")) {
+      statement.setInt(1, id);
+      try (var row = statement.executeQuery()) {
+        if (!row.next()
+            || row.getInt(1) != expected.getSizeOfMatchedBasicBlocks()
+            || row.getInt(2) != expected.getSizeOfMatchedJumps()
+            || row.getInt(3) != expected.getSizeOfMatchedInstructions()
+            || !Objects.equals(row.getString(4), metadata.getImageHash(ESide.PRIMARY))
+            || !Objects.equals(row.getString(5), metadata.getImageHash(ESide.SECONDARY))) {
+          throw new SQLException(
+              "The function or its files changed. Reopen the view before saving.");
+        }
+      }
+    }
+    var stored = expected.withBasicBlockMatches(List.of());
+    try {
+      loadBasicBlockMatches(stored);
+    } catch (IOException failure) {
+      throw new SQLException("Could not verify the original matches.", failure);
+    }
+    if (!sameBlockMatches(expected, stored, UNSAVED_BASIC_BLOCK_MATCH_ALGORITHM_ID)) {
+      throw new SQLException("Block matches changed on disk. Reopen the view before saving.");
+    }
+  }
+
+  public FunctionMatchData saveEditedMatch(
+      DiffMetadata metadata, FunctionMatchData original, FunctionMatchData edited)
+      throws SQLException {
+    if (!original.isLoaded()) {
+      throw new SQLException("The original matches have not been loaded.");
+    }
+    return updateFunctionMatch(
+        original.getAddress(ESide.PRIMARY),
+        original.getAddress(ESide.SECONDARY),
+        edited,
+        original,
+        Objects.requireNonNull(metadata));
+  }
+
   public void updateFunctionMatch(
       long priFunctionAddr, long secFunctionAddr, FunctionMatchData functionMatch)
       throws SQLException {
-    boolean savedAutoCommit = connection.getAutoCommit();
-    connection.setAutoCommit(false);
+    updateFunctionMatch(priFunctionAddr, secFunctionAddr, functionMatch, null, null);
+  }
 
-    try {
-      // deletes and writes all matches of the affected function...
-      deleteBasicBlockMatches(priFunctionAddr, secFunctionAddr);
-      addBasicBlockMatches(functionMatch);
-      setFunctionMatchCounts(priFunctionAddr, secFunctionAddr, functionMatch);
-
-      connection.commit();
-    } catch (SQLException e) {
-      logger.atSevere().withCause(e).log("Couldn't update function match. Executing rollback.");
-      connection.rollback();
+  private FunctionMatchData updateFunctionMatch(
+      long priFunctionAddr,
+      long secFunctionAddr,
+      FunctionMatchData functionMatch,
+      FunctionMatchData original,
+      DiffMetadata metadata)
+      throws SQLException {
+    if (!functionMatch.isLoaded()
+        || functionMatch.getAddress(ESide.PRIMARY) != priFunctionAddr
+        || functionMatch.getAddress(ESide.SECONDARY) != secFunctionAddr
+        || functionMatch.getSizeOfMatchedBasicBlocks()
+            != functionMatch.getBasicBlockMatches().size()
+        || functionMatch.getSizeOfMatchedInstructions()
+            != functionMatch.getBasicBlockMatches().stream()
+                .mapToLong(BasicBlockMatchData::getSizeOfMatchedInstructions)
+                .sum()) {
+      throw new SQLException("Expected a loaded block match set for the selected function pair.");
     }
-    connection.setAutoCommit(savedAutoCommit);
+    if (!connection.getAutoCommit()) {
+      throw new SQLException("A matches transaction is already in progress.");
+    }
+    var saved = functionMatch;
+    connection.setAutoCommit(false);
+    try {
+      int functionId = getFunctionMatchId(functionMatch);
+      if (original != null) {
+        checkStoredMatch(functionId, metadata, original);
+      }
+      var evaluated = evaluatedPairs(functionId);
+      deleteBasicBlockMatches(functionId);
+      int manualAlgorithm = addBasicBlockMatches(functionId, functionMatch, evaluated);
+      setFunctionMatchCounts(functionId, functionMatch);
+      if (original != null) {
+        // The persistent algorithm ID replaces the temporary manual-match marker.
+        saved = functionMatch.withBasicBlockMatches(List.of());
+        try {
+          loadBasicBlockMatches(saved);
+        } catch (IOException failure) {
+          throw new SQLException("Could not reload the saved matches.", failure);
+        }
+        if (!sameBlockMatches(functionMatch, saved, manualAlgorithm)) {
+          throw new SQLException("Stored block matches differ from the requested edits.");
+        }
+        saved.setSizeOfMatchedBasicblocks(functionMatch.getSizeOfMatchedBasicBlocks());
+        saved.setSizeOfMatchedInstructions(functionMatch.getSizeOfMatchedInstructions());
+        saved.setSizeOfMatchedJumps(functionMatch.getSizeOfMatchedJumps());
+      }
+      connection.commit();
+    } catch (SQLException | RuntimeException | Error failure) {
+      try {
+        connection.rollback();
+        // Re-enabling auto-commit before a successful rollback could commit a partial save.
+        connection.setAutoCommit(true);
+      } catch (SQLException cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      throw failure;
+    }
+    connection.setAutoCommit(true);
+    return saved;
   }
 }

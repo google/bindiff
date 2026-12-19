@@ -33,42 +33,8 @@ public class ViewManager {
 
   public boolean containsView(final IAddress priFunctionAddr, final IAddress secFunctionAddr) {
     for (final ViewData view : views) {
-      if (view.isFlowGraphView()) {
-        final FlowGraphViewData flowGraphView = (FlowGraphViewData) view;
-
-        boolean priIsEqual =
-            priFunctionAddr == null && flowGraphView.getRawGraph(ESide.PRIMARY) == null;
-        IAddress priAddr = null;
-        if (flowGraphView.getRawGraph(ESide.PRIMARY) != null) {
-          priAddr = flowGraphView.getRawGraph(ESide.PRIMARY).getAddress();
-        }
-
-        if (priFunctionAddr != null && priAddr != null) {
-          priIsEqual = priFunctionAddr.equals(priAddr);
-        }
-
-        boolean secIsEqual =
-            secFunctionAddr == null && flowGraphView.getRawGraph(ESide.SECONDARY) == null;
-        IAddress secAddr = null;
-        if (flowGraphView.getRawGraph(ESide.SECONDARY) != null) {
-          secAddr = flowGraphView.getRawGraph(ESide.SECONDARY).getAddress();
-        }
-
-        if (secFunctionAddr != null && secAddr != null) {
-          secIsEqual = secFunctionAddr.equals(secAddr);
-        }
-
-        if (priIsEqual && secIsEqual) {
-          return true;
-        }
-      }
-      if (view.isCallGraphView()) {
-        if (view.getAddress(ESide.PRIMARY) == null
-            && priFunctionAddr == null
-            && view.getAddress(ESide.SECONDARY) == null
-            && secFunctionAddr == null) {
-          return true;
-        }
+      if (view.hasAddresses(priFunctionAddr, secFunctionAddr)) {
+        return true;
       }
     }
     return false;
@@ -76,7 +42,7 @@ public class ViewManager {
 
   public CallGraphViewData getCallGraphViewData(final Diff diff) {
     for (final CallGraphViewData viewData : getCallGraphViewsData()) {
-      if (viewData.getGraphs().getDiff() == diff) {
+      if (viewData.getDiff() == diff) {
         return viewData;
       }
     }

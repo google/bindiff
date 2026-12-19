@@ -20,7 +20,7 @@ import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanel;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.actions.CloseAllViewsAction;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions.CloseViewAction;
 import com.google.security.zynamics.bindiff.utils.GuiUtils;
 import com.google.security.zynamics.zylib.gui.GuiHelper;
@@ -103,13 +103,13 @@ public class TabButtonComponent extends JPanel {
       if (popup == null) {
         popup = new JPopupMenu();
         popup.add(
-            GuiUtils.buildMenuItem("Close View", new CloseViewAction((ViewTabPanel) tabPanel)));
+            GuiUtils.buildMenuItem("Close View", new CloseViewAction((GraphViewTab) tabPanel)));
 
         final WorkspaceTabPanelFunctions controller =
             ((WorkspaceTabPanel) pane.getComponentAt(0)).getController();
         popup.add(
             GuiUtils.buildMenuItem(
-                "Close Others", new CloseAllViewsAction(controller, (ViewTabPanel) tabPanel)));
+                "Close Others", new CloseAllViewsAction(controller, (GraphViewTab) tabPanel)));
         popup.add(GuiUtils.buildMenuItem("Close All", new CloseAllViewsAction(controller)));
       }
     }
@@ -117,9 +117,12 @@ public class TabButtonComponent extends JPanel {
     @Override
     public void mousePressed(final MouseEvent e) {
       final int index = pane.indexOfTabComponent(TabButtonComponent.this);
+      if (index < 0) {
+        return;
+      }
       pane.setSelectedIndex(index);
 
-      if (index != 0 && e.isPopupTrigger()) {
+      if (index > 0 && e.isPopupTrigger()) {
         createPopupmenu();
         popup.show(TabButtonComponent.this, e.getX(), e.getY());
       }
@@ -128,13 +131,13 @@ public class TabButtonComponent extends JPanel {
     @Override
     public void mouseReleased(final MouseEvent e) {
       final int index = pane.indexOfTabComponent(TabButtonComponent.this);
-      if (index != 0 && e.isPopupTrigger()) {
+      if (index > 0 && e.isPopupTrigger()) {
         createPopupmenu();
         popup.show(TabButtonComponent.this, e.getX(), e.getY());
       }
 
-      if (e.getButton() == MouseEvent.BUTTON2 && e.getClickCount() == 1) {
-        final CloseViewAction action = new CloseViewAction((ViewTabPanel) tabPanel);
+      if (index > 0 && e.getButton() == MouseEvent.BUTTON2 && e.getClickCount() == 1) {
+        final CloseViewAction action = new CloseViewAction((GraphViewTab) tabPanel);
         action.execute();
       }
     }

@@ -39,17 +39,56 @@ public class ProximityBrowsingPanel extends JPanel {
   private static final int LABEL_WIDTH = 275;
   private static final int ROW_HEIGHT = 25;
   private static final int NUMBER_OF_ROWS = 5;
-  private static final int SLIDER_MIN = 0;
-  private static final int SLIDER_MAX = 10;
-  private static final int SLIDER_LABEL_WIDTH = 25;
+  private static final int LAST_FINITE_DEPTH = 10;
+  private static final int EXTRA_POSITION = LAST_FINITE_DEPTH + 1;
+
+  // Keep steps 0..10 and the final infinity stop. A larger configured value gets its own stop.
+  private static final class DepthSlider extends SliderPanel {
+    private final int extra;
+
+    DepthSlider(int configured) {
+      super(
+          0,
+          0,
+          infinityPosition(configured),
+          true,
+          true,
+          false,
+          true,
+          configured > LAST_FINITE_DEPTH ? 85 : 25,
+          ROW_HEIGHT);
+      extra = configured;
+    }
+
+    private static int infinityPosition(int value) {
+      return value > LAST_FINITE_DEPTH ? EXTRA_POSITION + 1 : EXTRA_POSITION;
+    }
+
+    int depth() {
+      int position = getValue();
+      if (position <= LAST_FINITE_DEPTH) {
+        return position;
+      }
+      return position == infinityPosition(extra) ? -1 : extra;
+    }
+
+    void showDepth(int depth) {
+      if (depth == -1) {
+        setValue(infinityPosition(extra));
+      } else {
+        setValue(Math.min(EXTRA_POSITION, Math.max(0, depth)));
+      }
+    }
+
+    @Override
+    public void setValueText(String text) {
+      super.setValueText(depth() > LAST_FINITE_DEPTH ? Integer.toString(extra) : text);
+    }
+  }
 
   private final JCheckBox proximityBrowsing = new JCheckBox();
-  private final SliderPanel proximityBrowsingParentDepth =
-      new SliderPanel(
-          0, SLIDER_MIN, SLIDER_MAX, true, true, false, true, SLIDER_LABEL_WIDTH, ROW_HEIGHT);
-  private final SliderPanel proximityBrowsingChildDepth =
-      new SliderPanel(
-          0, SLIDER_MIN, SLIDER_MAX, true, true, false, true, SLIDER_LABEL_WIDTH, ROW_HEIGHT);
+  private final DepthSlider proximityBrowsingParentDepth;
+  private final DepthSlider proximityBrowsingChildDepth;
   private final JFormattedTextField autoProximityBrowsingActivionThreshold =
       TextComponentUtils.addDefaultEditorActions(
           new JFormattedTextField(new DefaultFormatterFactory(new CDecFormatter(5))));
@@ -74,6 +113,9 @@ public class ProximityBrowsingPanel extends JPanel {
 
     dialogType = type;
     this.settings = settings;
+    var config = BinDiffConfig.getInstance();
+    proximityBrowsingParentDepth = new DepthSlider(getProximityBrowsingParentDepth(config));
+    proximityBrowsingChildDepth = new DepthSlider(getProximityBrowsingChildDepth(config));
 
     init(borderTitle);
   }
@@ -197,11 +239,11 @@ public class ProximityBrowsingPanel extends JPanel {
   }
 
   public int getProximityBrowsingChildDepth() {
-    return proximityBrowsingChildDepth.getValue();
+    return proximityBrowsingChildDepth.depth();
   }
 
   public int getProximityBrowsingParentDepth() {
-    return proximityBrowsingParentDepth.getValue();
+    return proximityBrowsingParentDepth.depth();
   }
 
   public int getVisibilityWarningThreshold() {
@@ -212,8 +254,8 @@ public class ProximityBrowsingPanel extends JPanel {
     final BinDiffConfig config = BinDiffConfig.getInstance();
 
     proximityBrowsing.setSelected(getProximityBrowsing(config));
-    proximityBrowsingParentDepth.setValue(getProximityBrowsingParentDepth(config));
-    proximityBrowsingChildDepth.setValue(getProximityBrowsingChildDepth(config));
+    proximityBrowsingParentDepth.showDepth(getProximityBrowsingParentDepth(config));
+    proximityBrowsingChildDepth.showDepth(getProximityBrowsingChildDepth(config));
     autoProximityBrowsingActivionThreshold.setText(
         Integer.toString(getAutoProximityBrowsingActivationThreshold(config)));
     visibilityWarningThreshold.setText(Integer.toString(getVisibilityWarningThreshold(config)));

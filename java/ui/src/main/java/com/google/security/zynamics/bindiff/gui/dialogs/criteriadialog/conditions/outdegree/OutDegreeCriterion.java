@@ -16,9 +16,8 @@ package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditio
 
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.ConditionCriterion;
 import com.google.security.zynamics.bindiff.utils.ResourceUtils;
-import com.google.security.zynamics.zylib.gui.zygraph.nodes.CViewNode;
 import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.nodes.ZyGraphNode;
+import java.util.function.Predicate;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JPanel;
@@ -54,22 +53,22 @@ public class OutDegreeCriterion extends ConditionCriterion {
   }
 
   @Override
-  public boolean matches(final ZyGraphNode<? extends CViewNode<?>> node) {
-    final String operator = panel.getOperator();
-
-    final IViewNode<?> viewNode = node.getRawNode();
-
-    if (operator.equals("<")) {
-      return viewNode.getOutgoingEdges().size() < getOutDegree();
-    }
-    if (operator.equals("=")) {
-      return viewNode.getOutgoingEdges().size() == getOutDegree();
-    }
-    if (operator.equals(">")) {
-      return viewNode.getOutgoingEdges().size() > getOutDegree();
-    }
-
-    return false;
+  public Predicate<IViewNode<?>> predicate() {
+    String operator = getOperator();
+    int count = getOutDegree();
+    return node -> {
+      int degree = node.getOutgoingEdges().size();
+      switch (operator) {
+        case "<":
+          return degree < count;
+        case ">":
+          return degree > count;
+        case "=":
+          return degree == count;
+        default:
+          throw new IllegalStateException("Unknown comparison: " + operator);
+      }
+    };
   }
 
   public void update() {

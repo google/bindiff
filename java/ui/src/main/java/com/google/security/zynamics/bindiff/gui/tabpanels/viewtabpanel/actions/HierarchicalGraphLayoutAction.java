@@ -17,14 +17,14 @@ package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.enums.EGraphLayout;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewCommands;
 import java.awt.event.ActionEvent;
 import javax.swing.AbstractAction;
 
 public class HierarchicalGraphLayoutAction extends AbstractAction {
-  private final ViewTabPanelFunctions controller;
+  private final GraphViewCommands controller;
 
-  public HierarchicalGraphLayoutAction(final ViewTabPanelFunctions controller) {
+  public HierarchicalGraphLayoutAction(final GraphViewCommands controller) {
     this.controller = checkNotNull(controller);
   }
 

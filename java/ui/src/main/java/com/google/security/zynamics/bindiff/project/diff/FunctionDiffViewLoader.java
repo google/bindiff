@@ -21,14 +21,8 @@ import com.google.security.zynamics.bindiff.database.MatchesDatabase;
 import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.enums.EViewType;
 import com.google.security.zynamics.bindiff.exceptions.GraphCreationException;
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
-import com.google.security.zynamics.bindiff.graph.builders.ViewFlowGraphBuilder;
-import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
-import com.google.security.zynamics.bindiff.gui.tabpanels.detachedviewstabpanel.FunctionDiffViewTabPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelInitializer;
-import com.google.security.zynamics.bindiff.gui.window.MainWindow;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewOpener;
 import com.google.security.zynamics.bindiff.io.matches.DiffRequestMessage;
-import com.google.security.zynamics.bindiff.project.Workspace;
 import com.google.security.zynamics.bindiff.project.builders.RawCombinedFlowGraphBuilder;
 import com.google.security.zynamics.bindiff.project.matches.FunctionDiffMetadata;
 import com.google.security.zynamics.bindiff.project.matches.FunctionMatchData;
@@ -43,39 +37,28 @@ import com.google.security.zynamics.bindiff.utils.BinDiffFileUtils;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.gui.ProgressDialogs.CEndlessHelperThread;
 import java.io.File;
+import java.io.IOException;
+import java.util.Objects;
 
 /** Loads flow graphs into a new view. */
 public class FunctionDiffViewLoader extends CEndlessHelperThread {
   private final DiffRequestMessage data;
-  private final MainWindow window;
-  private final TabPanelManager tabPanelManager;
-  private final Workspace workspace;
-
-  private FlowGraphViewData viewData;
+  private final GraphViewOpener opener;
+  private final File workspaceFile;
 
   public FunctionDiffViewLoader(
-      DiffRequestMessage data,
-      MainWindow window,
-      TabPanelManager tabPanelManager,
-      Workspace workspace) {
+      DiffRequestMessage data, GraphViewOpener opener, File workspaceFile) {
     this.data = checkNotNull(data);
-    this.window = checkNotNull(window);
-    this.tabPanelManager = checkNotNull(tabPanelManager);
-    this.workspace = checkNotNull(workspace);
-    this.viewData = null;
+    this.opener = checkNotNull(opener);
+    this.workspaceFile = workspaceFile;
   }
 
   private void createSingleFunctionDiffFlowGraphView(
       Diff diff,
       FunctionMatchData functionMatch,
-      RawFlowGraph priFlowGraph,
-      RawFlowGraph secFlowGraph,
       RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>>
           combinedFlowGraph)
       throws GraphCreationException {
-    GraphsContainer graphs =
-        ViewFlowGraphBuilder.buildViewFlowGraphs(diff, functionMatch, combinedFlowGraph);
-
     RawFunction priFunction =
         diff.getFunction(functionMatch.getIAddress(ESide.PRIMARY), ESide.PRIMARY);
     RawFunction secFunction =
@@ -86,65 +69,58 @@ public class FunctionDiffViewLoader extends CEndlessHelperThread {
         BinDiffFileUtils.forceFilenameEndsNotWithExtension(
             name, Constants.BINDIFF_MATCHES_DB_EXTENSION);
 
-    if (!workspace.isLoaded()
-        || diff.getMatchesDatabase().getParent().indexOf(workspace.getWorkspaceDirPath()) != 0) {
+    if (workspaceFile == null
+        || !diff.getMatchesDatabase()
+            .toPath()
+            .toAbsolutePath()
+            .normalize()
+            .startsWith(workspaceFile.toPath().toAbsolutePath().normalize().getParent())) {
       name = String.format("%s vs %s", priFunction.getName(), secFunction.getName());
     }
 
-    viewData =
-        new FlowGraphViewData(
-            priFlowGraph,
-            secFlowGraph,
-            combinedFlowGraph,
-            graphs,
-            name,
-            EViewType.SINGLE_FUNCTION_DIFF_VIEW);
-
-    diff.getViewManager().addView(viewData);
-
-    var viewTabPanel =
-        new FunctionDiffViewTabPanel(
-            window, tabPanelManager, workspace, diff, functionMatch, viewData);
-
-    try {
-      ViewTabPanelInitializer.initialize(viewData.getGraphs(), this);
-    } catch (RuntimeException e) {
-      throw new GraphCreationException(e, "An error occurred while initializing the graph.");
-    }
-
-    tabPanelManager.addTab(viewTabPanel);
-
-    ViewTabPanelInitializer.centerSingleGraphs(viewData.getGraphs().getSuperGraph());
-    ViewTabPanelInitializer.centerCombinedGraph(viewData.getGraphs(), viewTabPanel);
-
-    tabPanelManager.selectTab(viewTabPanel);
+    var viewData =
+        new FlowGraphViewData(diff, combinedFlowGraph, name, EViewType.SINGLE_FUNCTION_DIFF_VIEW);
+    opener.openFlowGraph(viewData, functionMatch, this::setDescription);
   }
 
   @Override
   protected void runExpensiveCommand() throws Exception {
-    var matchesFile = new File(data.getMatchesDBPath());
+    Diff diff = data.getDiff();
+    boolean saved = diff != null;
+    var matchesFile = saved ? diff.getMatchesDatabase() : new File(data.getMatchesDBPath());
+    if (!matchesFile.isFile()) {
+      throw new IOException("The function matches database is missing.");
+    }
 
     try (MatchesDatabase matchesDB = new MatchesDatabase(matchesFile)) {
-      FunctionDiffMetadata metaData = matchesDB.loadFunctionDiffMetadata(true);
-
-      var primaryExportFile = new File(data.getBinExportPath(ESide.PRIMARY));
-      var secondaryExportFile = new File(data.getBinExportPath(ESide.SECONDARY));
-
-      Diff diff = data.getDiff();
-      if (diff == null) {
-        diff = new Diff(metaData, matchesFile, primaryExportFile, secondaryExportFile, true);
+      FunctionDiffMetadata metaData = matchesDB.loadFunctionDiffMetadata(!saved);
+      if (!saved) {
+        diff =
+            new Diff(
+                metaData,
+                matchesFile,
+                new File(data.getBinExportPath(ESide.PRIMARY)),
+                new File(data.getBinExportPath(ESide.SECONDARY)),
+                true);
+      } else {
+        var original = (FunctionDiffMetadata) diff.getMetadata();
+        for (var side : ESide.values()) {
+          if (!metaData.getFunctionAddress(side).equals(original.getFunctionAddress(side))
+              || !Objects.equals(metaData.getIdbName(side), original.getIdbName(side))
+              || !Objects.equals(metaData.getImageHash(side), original.getImageHash(side))) {
+            throw new IOException("The saved function pair changed. Reload the workspace.");
+          }
+        }
       }
 
-      var diffLoader = new DiffLoader();
-      diffLoader.loadDiff(diff, data);
+      // A workspace view already has its function pair. Only new requests supply addresses.
+      new DiffLoader().loadDiff(diff, saved ? null : data);
 
       if (diff.getCallGraph(ESide.PRIMARY).getNodes().size() != 1) {
-        throw new IllegalStateException(
-            "Primary call graph of a single function diff has more than one vertex.");
+        throw new IllegalStateException("Expected one vertex in the primary function graph.");
       }
       if (diff.getCallGraph(ESide.SECONDARY).getNodes().size() != 1) {
-        throw new IllegalStateException(
-            "Secondary call graph of a single function diff has more than one vertex.");
+        throw new IllegalStateException("Expected one vertex in the secondary function graph.");
       }
 
       RawFunction priFunction = diff.getCallGraph(ESide.PRIMARY).getNodes().get(0);
@@ -169,25 +145,27 @@ public class FunctionDiffViewLoader extends CEndlessHelperThread {
 
       FunctionMatchData functionMatch =
           diff.getMatches().getFunctionMatch(priFunctionAddr, ESide.PRIMARY);
+      if (functionMatch == null
+          || !secFunctionAddr.equals(functionMatch.getIAddress(ESide.SECONDARY))) {
+        throw new IOException("The loaded functions do not match the saved pair.");
+      }
       matchesDB.loadBasicBlockMatches(functionMatch);
 
-      CommentsDatabase commentsDatabase = null;
-      if (workspace.isLoaded()) {
-        commentsDatabase = new CommentsDatabase(workspace, true);
+      RawFlowGraph priFlowGraph;
+      RawFlowGraph secFlowGraph;
+      try (var comments =
+          workspaceFile == null ? null : new CommentsDatabase(workspaceFile, true)) {
+        priFlowGraph = DiffLoader.loadRawFlowGraph(comments, diff, priFunctionAddr, ESide.PRIMARY);
+        secFlowGraph =
+            DiffLoader.loadRawFlowGraph(comments, diff, secFunctionAddr, ESide.SECONDARY);
       }
-
-      RawFlowGraph priFlowGraph =
-          DiffLoader.loadRawFlowGraph(commentsDatabase, diff, priFunctionAddr, ESide.PRIMARY);
-      RawFlowGraph secFlowGraph =
-          DiffLoader.loadRawFlowGraph(commentsDatabase, diff, secFunctionAddr, ESide.SECONDARY);
       RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>>
           combinedFlowGraph;
       combinedFlowGraph =
           RawCombinedFlowGraphBuilder.buildRawCombinedFlowGraph(
               functionMatch, priFlowGraph, secFlowGraph);
 
-      createSingleFunctionDiffFlowGraphView(
-          diff, functionMatch, priFlowGraph, secFlowGraph, combinedFlowGraph);
+      createSingleFunctionDiffFlowGraphView(diff, functionMatch, combinedFlowGraph);
     }
   }
 }

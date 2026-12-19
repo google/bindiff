@@ -68,7 +68,7 @@ public class SortingTabPanel extends JPanel {
     final JPanel panel = new JPanel(new BorderLayout());
     panel.setBorder(new LineBorder(Color.GRAY));
 
-    final JPanel innerPanel = new JPanel(new GridLayout(isCombinedView ? 6 : 5, 1, 2, 2));
+    final JPanel innerPanel = new JPanel(new GridLayout(5, 1, 2, 2));
     innerPanel.setBorder(new TitledBorder("Sort Options"));
 
     final List<String> sortingItems =
@@ -160,8 +160,10 @@ public class SortingTabPanel extends JPanel {
   }
 
   public void setDefaults() {
+    firstSortCombo.setSelectItem(ESortByCriterion.NONE.toString(), ESortOrder.ASCENDING);
     if (!isCallGraphView) {
       secondSortCombo.setSelectItem(ESortByCriterion.MATCH_STATE.toString(), ESortOrder.ASCENDING);
+      thirdSortCombo.setSelectItem(ESortByCriterion.NONE.toString(), ESortOrder.ASCENDING);
 
       if (!isCombinedView) {
         fourthSortCombo.setSelectItem(ESortByCriterion.ADDRESS.toString(), ESortOrder.ASCENDING);
@@ -174,6 +176,7 @@ public class SortingTabPanel extends JPanel {
       secondSortCombo.setSelectItem(
           ESortByCriterion.FUNCTION_TYPE.toString(), ESortOrder.ASCENDING);
       thirdSortCombo.setSelectItem(ESortByCriterion.MATCH_STATE.toString(), ESortOrder.ASCENDING);
+      fourthSortCombo.setSelectItem(ESortByCriterion.NONE.toString(), ESortOrder.ASCENDING);
       fifthSortCombo.setSelectItem(ESortByCriterion.ADDRESS.toString(), ESortOrder.ASCENDING);
     }
   }

@@ -19,7 +19,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.google.common.collect.ImmutableList;
 import com.google.common.flogger.FluentLogger;
 import com.google.common.io.ByteSource;
-import com.google.security.zynamics.bindiff.BinDiff;
 import com.google.security.zynamics.zylib.io.FileUtils;
 import java.awt.Component;
 import java.awt.Image;
@@ -38,17 +37,20 @@ public class ResourceUtils {
 
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
 
-  private static final String BINDIFF_PACKAGE =
-      BinDiff.class.getPackage().getName().replace('.', '/');
+  private static final String BINDIFF_PACKAGE = "/com/google/security/zynamics/bindiff/";
 
   // Blaze/Bazel packages up resource files differently than Maven. Search "ui" and "zylib" as well.
   private static final ImmutableList<String> SEARCH_PATHS =
       ImmutableList.of(
           "",
-          "/ui/src/main/resources/" + BINDIFF_PACKAGE + "/",
-          "/zylib/src/main/resources/" + BINDIFF_PACKAGE + "/");
+          "/ui/src/main/resources" + BINDIFF_PACKAGE,
+          "/zylib/src/main/resources" + BINDIFF_PACKAGE);
 
   private ResourceUtils() {}
+
+  private static String absolutePath(final String path) {
+    return path.startsWith("/") ? path : BINDIFF_PACKAGE + path;
+  }
 
   public static Image getImage(final String imagePath) {
     return getImage(imagePath, null);
@@ -59,11 +61,10 @@ public class ResourceUtils {
     URL imageUrl2x = null;
     for (String path : SEARCH_PATHS) {
       // Try to find a 2x scaled version of the image.
-      imageUrl = BinDiff.class.getResource(path + imagePath);
+      imageUrl = ResourceUtils.class.getResource(absolutePath(path + imagePath));
       imageUrl2x =
-          BinDiff.class.getResource(
-              path
-                  + BinDiffFileUtils.removeFileExtension(imagePath)
+          ResourceUtils.class.getResource(
+              absolutePath(path + BinDiffFileUtils.removeFileExtension(imagePath))
                   + "@2."
                   + FileUtils.getFileExtension(new File(imagePath)));
       if (imageUrl != null) {
@@ -111,7 +112,8 @@ public class ResourceUtils {
 
   public static InputStream getResource(final String resourcePath) {
     for (final String path : SEARCH_PATHS) {
-      final InputStream stream = BinDiff.class.getResourceAsStream(path + resourcePath);
+      final InputStream stream =
+          ResourceUtils.class.getResourceAsStream(absolutePath(path + resourcePath));
       if (stream != null) {
         return stream;
       }

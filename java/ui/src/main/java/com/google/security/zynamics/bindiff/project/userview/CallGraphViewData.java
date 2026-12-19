@@ -18,8 +18,9 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.enums.EViewType;
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
+import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCallGraph;
+import com.google.security.zynamics.bindiff.project.rawcallgraph.RawCombinedCallGraph;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 
 /** Stores metadata for call graph views. */
@@ -30,19 +31,19 @@ public class CallGraphViewData extends ViewData {
   private final String priImageName;
   private final String secImageName;
 
-  public CallGraphViewData(
-      final RawCallGraph primaryRawCallGraph,
-      final RawCallGraph secondaryRawCallGraph,
-      final GraphsContainer graphs,
-      final String viewName,
-      final String priImageName,
-      final String secImageName,
-      final EViewType viewType) {
-    super(graphs, viewName, viewType);
-    this.primaryRawGraph = checkNotNull(primaryRawCallGraph);
-    this.secondaryRawGraph = secondaryRawCallGraph;
-    this.priImageName = priImageName;
-    this.secImageName = secImageName;
+  private final RawCombinedCallGraph combinedGraph;
+
+  public CallGraphViewData(Diff diff, RawCombinedCallGraph graph) {
+    super(diff, getViewName(diff, null, null), EViewType.FUNCTION_DIFF_VIEW);
+    primaryRawGraph = checkNotNull(diff.getCallGraph(ESide.PRIMARY));
+    secondaryRawGraph = diff.getCallGraph(ESide.SECONDARY);
+    priImageName = diff.getMetadata().getDisplayName(ESide.PRIMARY);
+    secImageName = diff.getMetadata().getDisplayName(ESide.SECONDARY);
+    combinedGraph = checkNotNull(graph);
+  }
+
+  public RawCombinedCallGraph getCombinedRawGraph() {
+    return combinedGraph;
   }
 
   @Override

@@ -27,6 +27,7 @@ allprojects {
 
     tasks.withType(JavaCompile).configureEach {
         options.encoding = 'UTF-8'
+        options.release = 11
     }
 
     buildscript {
@@ -42,21 +43,8 @@ allprojects {
     }
 }
 
-def yFilesDir
-if (System.env.YFILES_DIR) {
-    yFilesDir = System.env.YFILES_DIR
-} else if (project.hasProperty("YFILES_DIR")) {
-    yFilesDir = project.getProperty("YFILES_DIR")
-} else {
-    // Note: This path is relative to the sub-project
-    yFilesDir = '../../../../java/yfiles/v2_17'
-}
-
 subprojects {
     repositories {
-        flatDir {
-            dirs yFilesDir
-        }
         mavenCentral()
     }
 }

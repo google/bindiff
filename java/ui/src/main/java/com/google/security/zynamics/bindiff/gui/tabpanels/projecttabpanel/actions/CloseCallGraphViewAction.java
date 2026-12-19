@@ -18,7 +18,7 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import java.awt.event.ActionEvent;
 import java.util.HashSet;
@@ -38,10 +38,10 @@ public class CloseCallGraphViewAction extends AbstractAction {
   public void actionPerformed(final ActionEvent e) {
     final TabPanelManager tabManager =
         controller.getMainWindow().getController().getTabPanelManager();
-    final ViewTabPanel panel = tabManager.getTabPanel(null, null, diff);
+    final GraphViewTab panel = tabManager.getTabPanel(null, null, diff);
 
     if (panel != null) {
-      final Set<ViewTabPanel> views = new HashSet<>();
+      final Set<GraphViewTab> views = new HashSet<>();
       views.add(panel);
       controller.closeViews(views);
     }

@@ -19,16 +19,8 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import com.google.security.zynamics.bindiff.database.CommentsDatabase;
 import com.google.security.zynamics.bindiff.database.MatchesDatabase;
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.enums.EViewType;
 import com.google.security.zynamics.bindiff.exceptions.GraphCreationException;
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
-import com.google.security.zynamics.bindiff.graph.builders.ViewFlowGraphBuilder;
-import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
-import com.google.security.zynamics.bindiff.gui.tabpanels.detachedviewstabpanel.FunctionDiffViewTabPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelInitializer;
-import com.google.security.zynamics.bindiff.gui.window.MainWindow;
-import com.google.security.zynamics.bindiff.project.Workspace;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewOpener;
 import com.google.security.zynamics.bindiff.project.builders.RawCombinedFlowGraphBuilder;
 import com.google.security.zynamics.bindiff.project.matches.FunctionMatchData;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
@@ -40,76 +32,43 @@ import com.google.security.zynamics.bindiff.project.userview.FlowGraphViewData;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Triple;
 import com.google.security.zynamics.zylib.gui.ProgressDialogs.CEndlessHelperThread;
+import java.io.File;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.LinkedHashSet;
 
 public class FlowGraphViewLoader extends CEndlessHelperThread {
-  private final TabPanelManager tabPanelManager;
-  private final MainWindow window;
-  private final Workspace workspace;
-
+  private final GraphViewOpener opener;
+  private final File workspaceFile;
   private final LinkedHashSet<Triple<Diff, IAddress, IAddress>> viewsAddrs;
 
   public FlowGraphViewLoader(
-      final MainWindow window,
-      final TabPanelManager tabPanelManager,
-      final Workspace workspace,
-      final LinkedHashSet<Triple<Diff, IAddress, IAddress>> viewsAddrs) {
-    this.tabPanelManager = checkNotNull(tabPanelManager);
-    this.window = checkNotNull(window);
-    this.workspace = checkNotNull(workspace);
+      GraphViewOpener opener,
+      File workspaceFile,
+      LinkedHashSet<Triple<Diff, IAddress, IAddress>> viewsAddrs) {
+    this.opener = checkNotNull(opener);
+    this.workspaceFile = workspaceFile;
     this.viewsAddrs = checkNotNull(viewsAddrs);
   }
 
-  private void createFlowGraphView(final FlowGraphViewData viewData) throws GraphCreationException {
-    final Diff diff = viewData.getGraphs().getDiff();
-    ViewTabPanel viewTabPanel;
-
-    if (diff.isFunctionDiff()) {
-      final FunctionMatchData functionMatch = diff.getMatches().getFunctionMatches()[0];
-
-      viewTabPanel =
-          new FunctionDiffViewTabPanel(
-              window, tabPanelManager, workspace, diff, functionMatch, viewData);
-    } else {
-      viewTabPanel = new ViewTabPanel(window, tabPanelManager, workspace, diff, viewData);
-    }
-
-    try {
-      ViewTabPanelInitializer.initialize(viewData.getGraphs(), this);
-    } catch (final Exception e) {
-      throw new GraphCreationException("An error occurred while initializing the graph.");
-    }
-
-    tabPanelManager.addTab(viewTabPanel);
-
-    ViewTabPanelInitializer.centerSingleGraphs(viewData.getGraphs().getSuperGraph());
-    ViewTabPanelInitializer.centerCombinedGraph(viewData.getGraphs(), viewTabPanel);
-
-    tabPanelManager.selectTab(viewTabPanel);
-  }
-
-  private FlowGraphViewData loadFlowGraphViewData(
+  private void openFlowGraph(
       final Diff diff, final IAddress priFunctionAddr, final IAddress secFunctionAddr)
       throws IOException, GraphCreationException, SQLException {
-    // Load primary and secondary raw flow graphs.
-    final CommentsDatabase database =
-        workspace.getWorkspaceFile() != null ? new CommentsDatabase(workspace, true) : null;
-
     RawFlowGraph primaryRawFlowGraph = null;
     RawFlowGraph secondaryRawFlowGraph = null;
     final FunctionMatchData functionMatch =
         loadFunctionMatchData(diff, priFunctionAddr, secFunctionAddr);
-    if (priFunctionAddr != null) {
-      setDescription("Loading primary raw function data...");
-      primaryRawFlowGraph =
-          DiffLoader.loadRawFlowGraph(database, diff, priFunctionAddr, ESide.PRIMARY);
-    }
-    if (secFunctionAddr != null) {
-      setDescription("Loading secondary raw function data...");
-      secondaryRawFlowGraph =
-          DiffLoader.loadRawFlowGraph(database, diff, secFunctionAddr, ESide.SECONDARY);
+    try (var database = workspaceFile == null ? null : new CommentsDatabase(workspaceFile, true)) {
+      if (priFunctionAddr != null) {
+        setDescription("Loading primary raw function data...");
+        primaryRawFlowGraph =
+            DiffLoader.loadRawFlowGraph(database, diff, priFunctionAddr, ESide.PRIMARY);
+      }
+      if (secFunctionAddr != null) {
+        setDescription("Loading secondary raw function data...");
+        secondaryRawFlowGraph =
+            DiffLoader.loadRawFlowGraph(database, diff, secFunctionAddr, ESide.SECONDARY);
+      }
     }
 
     setDescription("Building combined flow graph...");
@@ -119,21 +78,8 @@ public class FlowGraphViewLoader extends CEndlessHelperThread {
                 functionMatch, primaryRawFlowGraph, secondaryRawFlowGraph);
 
     setDescription("Creating flow graph view...");
-    final GraphsContainer graphs =
-        ViewFlowGraphBuilder.buildViewFlowGraphs(diff, functionMatch, combinedRawFlowGraph);
-
-    final FlowGraphViewData view =
-        new FlowGraphViewData(
-            primaryRawFlowGraph,
-            secondaryRawFlowGraph,
-            combinedRawFlowGraph,
-            graphs,
-            FlowGraphViewData.getViewName(graphs),
-            EViewType.FUNCTION_DIFF_VIEW);
-
-    diff.getViewManager().addView(view);
-
-    return view;
+    var view = new FlowGraphViewData(diff, combinedRawFlowGraph);
+    opener.openFlowGraph(view, functionMatch, this::setDescription);
   }
 
   private FunctionMatchData loadFunctionMatchData(
@@ -176,9 +122,7 @@ public class FlowGraphViewLoader extends CEndlessHelperThread {
   @Override
   protected void runExpensiveCommand() throws Exception {
     for (final Triple<Diff, IAddress, IAddress> viewAddrs : viewsAddrs) {
-      final FlowGraphViewData viewData =
-          loadFlowGraphViewData(viewAddrs.first(), viewAddrs.second(), viewAddrs.third());
-      createFlowGraphView(viewData);
+      openFlowGraph(viewAddrs.first(), viewAddrs.second(), viewAddrs.third());
     }
   }
 }

@@ -51,7 +51,7 @@ public class SearchingTabPanel extends JPanel {
     primarySideCheckBox = new JCheckBox("Primary Side");
     secondarySideCheckBox = new JCheckBox("Secondary Side");
 
-    useTempResultsCheckBox = new JCheckBox("Search in last temporary Results");
+    useTempResultsCheckBox = new JCheckBox("Search within previous results");
     highlightGraphNodesCheckBox = new JCheckBox("Highlight Graph Nodes");
 
     add(createPanel(isCombinedView), BorderLayout.CENTER);
@@ -130,7 +130,7 @@ public class SearchingTabPanel extends JPanel {
     primarySideCheckBox.setSelected(true);
     secondarySideCheckBox.setSelected(true);
 
-    highlightGraphNodesCheckBox.setSelected(true);
+    highlightGraphNodesCheckBox.setSelected(false);
     useTempResultsCheckBox.setSelected(false);
   }
 

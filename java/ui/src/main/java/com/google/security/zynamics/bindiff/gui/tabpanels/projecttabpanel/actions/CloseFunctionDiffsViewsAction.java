@@ -20,7 +20,7 @@ import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treenodepanels.tables.AbstractTable;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treenodepanels.tables.FunctionDiffViewsTable;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import java.awt.event.ActionEvent;
 import java.util.HashSet;
@@ -46,14 +46,14 @@ public class CloseFunctionDiffsViewsAction extends AbstractAction {
   public void actionPerformed(final ActionEvent e) {
     final TabPanelManager tabPanelManager =
         controller.getMainWindow().getController().getTabPanelManager();
-    final Set<ViewTabPanel> panelsToClose = new HashSet<>();
+    final Set<GraphViewTab> panelsToClose = new HashSet<>();
 
     if (table == null) {
       panelsToClose.addAll(tabPanelManager.getViewTabPanels(true));
     } else {
       for (int row = 0; row < table.getRowCount(); ++row) {
         final Diff diff = AbstractTable.getRowDiff(table, row);
-        for (final ViewTabPanel panel : tabPanelManager.getViewTabPanels(true)) {
+        for (final GraphViewTab panel : tabPanelManager.getViewTabPanels(true)) {
           if (panel.getDiff() == diff) {
             panelsToClose.add(panel);
             break;

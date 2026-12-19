@@ -14,20 +14,35 @@
 
 package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.subpanels;
 
-import com.google.security.zynamics.bindiff.enums.EGraph;
-import com.google.security.zynamics.bindiff.graph.SuperGraph;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
-import com.google.security.zynamics.bindiff.project.userview.ViewData;
+import com.yworks.yfiles.graph.Graph;
+import com.yworks.yfiles.graph.IGraph;
+import com.yworks.yfiles.view.GraphComponent;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import javax.swing.JPanel;
 
-public class SuperGraphPanel extends GraphPanel {
-  public SuperGraphPanel(
-      final ViewTabPanelFunctions controller, final ViewData view, final EGraph graphType) {
-    super(
-        controller, view.getGraphs().getDiff(), view, view.getGraphs().getSuperGraph(), graphType);
+/** A separate read-only camera on the live layout graph, for the optional debug window. */
+public final class SuperGraphPanel extends JPanel {
+  private static final long serialVersionUID = 1L;
+  private final GraphComponent preview = new GraphComponent();
+
+  public SuperGraphPanel() {
+    super(new BorderLayout());
+    preview.setInputMode(null);
+    add(preview, BorderLayout.CENTER);
+    setPreferredSize(new Dimension(640, 480));
   }
 
-  @Override
-  public SuperGraph getGraph() {
-    return (SuperGraph) super.getGraph();
+  public void showGraph(IGraph graph) {
+    if (preview.getGraph() != graph) {
+      preview.setGraph(graph);
+      if (graph.getNodes().size() > 0 && preview.getWidth() > 0 && preview.getHeight() > 0) {
+        preview.fitGraphBounds();
+      }
+    }
+  }
+
+  public void detach() {
+    preview.setGraph(new Graph());
   }
 }

@@ -14,12 +14,11 @@
 
 package com.google.security.zynamics.bindiff.project.userview;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.enums.ESide;
 import com.google.security.zynamics.bindiff.enums.EViewType;
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
+import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.bindiff.project.rawcallgraph.RawFunction;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedBasicBlock;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawCombinedFlowGraph;
@@ -28,45 +27,33 @@ import com.google.security.zynamics.bindiff.project.rawflowgraph.RawFlowGraph;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 
 public class FlowGraphViewData extends ViewData {
-  private final RawFlowGraph primaryRawGraph;
-  private final RawFlowGraph secondaryRawGraph;
-
-  private final RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>>
+  private RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>>
       combinedRawFlowgraph;
 
   public FlowGraphViewData(
-      final RawFlowGraph primaryRawFlowgraph,
-      final RawFlowGraph secondaryRawFlowgraph,
-      final RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>>
-          combinedRawFlowgraph,
-      final GraphsContainer graphs,
-      final String viewName,
-      final EViewType viewType) {
-    super(graphs, viewName, viewType);
+      Diff diff,
+      RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>> graph) {
+    this(
+        diff,
+        graph,
+        getViewName(diff, graph.getPrimaryAddress(), graph.getSecondaryAddress()),
+        EViewType.FUNCTION_DIFF_VIEW);
+  }
 
-    checkArgument(
-        primaryRawFlowgraph != null || secondaryRawFlowgraph != null,
-        "Raw primary and secondary flow graphs cannot both be null");
-    this.combinedRawFlowgraph = checkNotNull(combinedRawFlowgraph);
-    this.primaryRawGraph = primaryRawFlowgraph;
-    this.secondaryRawGraph = secondaryRawFlowgraph;
+  public FlowGraphViewData(
+      Diff diff,
+      RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>> graph,
+      String name,
+      EViewType viewType) {
+    super(diff, name, viewType);
+    this.combinedRawFlowgraph = checkNotNull(graph);
   }
 
   @Override
   public IAddress getAddress(final ESide side) {
-    if (side == ESide.PRIMARY) {
-      if (primaryRawGraph == null) {
-        return null;
-      }
-
-      return primaryRawGraph.getAddress();
-    }
-
-    if (secondaryRawGraph == null) {
-      return null;
-    }
-
-    return secondaryRawGraph.getAddress();
+    return side == ESide.PRIMARY
+        ? combinedRawFlowgraph.getPrimaryAddress()
+        : combinedRawFlowgraph.getSecondaryAddress();
   }
 
   public RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>>
@@ -75,24 +62,28 @@ public class FlowGraphViewData extends ViewData {
   }
 
   public String getFunctionName(final ESide side) {
-    if (side == ESide.PRIMARY) {
-      if (primaryRawGraph == null) {
-        return null;
-      }
+    RawFlowGraph graph = getRawGraph(side);
+    return graph == null ? null : graph.getName();
+  }
 
-      return primaryRawGraph.getName();
+  public void replaceFlowGraph(
+      RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>> graph) {
+    if (!hasAddresses(graph.getPrimaryAddress(), graph.getSecondaryAddress())) {
+      throw new IllegalArgumentException("Cannot change the function pair of an open view");
     }
-
-    if (secondaryRawGraph == null) {
-      return null;
-    }
-
-    return secondaryRawGraph.getName();
+    combinedRawFlowgraph = graph;
   }
 
   @Override
   public RawFlowGraph getRawGraph(final ESide side) {
-    return side == ESide.PRIMARY ? primaryRawGraph : secondaryRawGraph;
+    return side == ESide.PRIMARY
+        ? combinedRawFlowgraph.getPrimaryFlowgraph()
+        : combinedRawFlowgraph.getSecondaryFlowgraph();
+  }
+
+  private RawFunction getPrimaryFunction() {
+    IAddress address = getAddress(ESide.PRIMARY);
+    return address == null ? null : getDiff().getFunction(address, ESide.PRIMARY);
   }
 
   @Override
@@ -101,14 +92,12 @@ public class FlowGraphViewData extends ViewData {
   }
 
   public boolean isChangedOnlyInstructions() {
-    final RawFunction function =
-        getGraphs().getDiff().getCallGraph(ESide.PRIMARY).getFunction(getAddress(ESide.PRIMARY));
+    final RawFunction function = getPrimaryFunction();
     return function != null && function.isChangedInstructionsOnlyMatch();
   }
 
   public boolean isChangedStructural() {
-    final RawFunction function =
-        getGraphs().getDiff().getCallGraph(ESide.PRIMARY).getFunction(getAddress(ESide.PRIMARY));
+    final RawFunction function = getPrimaryFunction();
     return function != null && function.isChangedStructuralMatch();
   }
 
@@ -118,14 +107,12 @@ public class FlowGraphViewData extends ViewData {
   }
 
   public boolean isMatched() {
-    final RawFunction function =
-        getGraphs().getDiff().getCallGraph(ESide.PRIMARY).getFunction(getAddress(ESide.PRIMARY));
+    final RawFunction function = getPrimaryFunction();
     return function != null && function.getMatchedFunction() != null;
   }
 
   public boolean isMatchedIdentical() {
-    final RawFunction function =
-        getGraphs().getDiff().getCallGraph(ESide.PRIMARY).getFunction(getAddress(ESide.PRIMARY));
+    final RawFunction function = getPrimaryFunction();
     return function != null && function.isIdenticalMatch();
   }
 }

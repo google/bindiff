@@ -31,6 +31,7 @@ import com.google.security.zynamics.zylib.general.ListenerProvider;
 import com.google.security.zynamics.zylib.io.FileUtils;
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 
 public final class Diff {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
@@ -80,32 +81,35 @@ public final class Diff {
     loaded = false;
   }
 
-  Diff cloneDiffObjectOnSaveAs(
-      final File binDiffBinary,
-      final File primaryExportFile,
-      final File secondaryExportFile,
-      final FlowGraphViewData view) {
-    viewManager.removeView(view);
+  Diff copyFunctionDiff(DiffMetadata savedMetadata, File database, File primary, File secondary) {
+    Diff copy = new Diff(savedMetadata, database, primary, secondary, true);
+    copy.loaded = loaded;
+    for (ESide side : ESide.values()) {
+      RawCallGraph graph = getCallGraph(side);
+      if (graph != null) {
+        RawFunction original = graph.getNodes().get(0);
+        RawFunction function =
+            new RawFunction(
+                original.getAddress(), original.getName(), original.getFunctionType(), side);
+        function.setSizeOfBasicBlocks(original.getSizeOfBasicBlocks());
+        function.setSizeOfJumps(original.getSizeOfJumps());
+        function.setSizeOfInstructions(original.getSizeOfInstructions());
+        function.setComment(original.getComment());
+        copy.setCallGraph(new RawCallGraph(List.of(function), List.of(), side), side);
+      }
+    }
+    // The caller loads and links matches from the staged database before publication.
+    return copy;
+  }
 
-    final Diff cloneDiff =
-        new Diff(metadata, binDiffBinary, primaryExportFile, secondaryExportFile, true);
-
-    cloneDiff.primaryExportFile = primaryExportFile;
-    cloneDiff.secondaryExportFile = secondaryExportFile;
-    cloneDiff.priExportMD5 = priExportMD5;
-    cloneDiff.secExportMD5 = secExportMD5;
-    cloneDiff.loaded = loaded;
-    cloneDiff.viewManager.addView(view);
-    cloneDiff.primaryCallGraph = primaryCallGraph;
-    cloneDiff.secondaryCallGraph = secondaryCallGraph;
-    cloneDiff.matches = matches;
-
+  void transferView(FlowGraphViewData view, Diff target) {
+    if (view.getDiff() != this) {
+      throw new IllegalArgumentException("Cannot save a view owned by another diff");
+    }
     view.setViewName(
         BinDiffFileUtils.forceFilenameEndsNotWithExtension(
-            binDiffBinary.getName(), Constants.BINDIFF_MATCHES_DB_EXTENSION));
-    view.getGraphs().setDiff(cloneDiff);
-
-    return cloneDiff;
+            target.matchesDatabaseFile.getName(), Constants.BINDIFF_MATCHES_DB_EXTENSION));
+    view.moveTo(target);
   }
 
   public void addListener(final DiffListener listener) {

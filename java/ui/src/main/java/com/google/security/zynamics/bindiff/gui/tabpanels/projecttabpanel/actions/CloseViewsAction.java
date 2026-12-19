@@ -19,7 +19,7 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.treenodepanels.tables.AbstractTable;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import com.google.security.zynamics.bindiff.project.diff.Diff;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.general.Pair;
@@ -55,7 +55,7 @@ public class CloseViewsAction extends AbstractAction {
     } else {
       // Note: Must be a Set<...> because some table could have many rows for the same view.
       // That way can be ensured that such views are closed only once.
-      final Set<ViewTabPanel> viewsToClose = new HashSet<>();
+      final Set<GraphViewTab> viewsToClose = new HashSet<>();
 
       Diff diff = table.getDiff();
       final boolean hasRowDiffs = diff == null;
@@ -74,7 +74,7 @@ public class CloseViewsAction extends AbstractAction {
 
         final TabPanelManager tabPanelManager =
             controller.getMainWindow().getController().getTabPanelManager();
-        final ViewTabPanel viewPanel =
+        final GraphViewTab viewPanel =
             tabPanelManager.getTabPanel(functionAddrs.first(), functionAddrs.second(), diff);
 
         if (viewPanel != null) {

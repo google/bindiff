@@ -19,6 +19,7 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import com.google.security.zynamics.bindiff.enums.EInstructionHighlighting;
 import com.google.security.zynamics.zylib.disassembly.IAddress;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.ECommentPlacement;
+import java.util.ArrayList;
 import java.util.List;
 
 public class RawInstruction {
@@ -29,7 +30,23 @@ public class RawInstruction {
   private final byte[] taggedOperandDisassembly;
   private final long[] callTargetAddresses;
 
-  private final List<RawInstructionComment> comments;
+  private List<RawInstructionComment> comments;
+
+  RawInstruction(RawInstruction source) {
+    this(
+        source.address,
+        source.mnemonic,
+        source.maxMnemonicLen,
+        source.taggedOperandDisassembly,
+        source.callTargetAddresses,
+        List.of());
+    if (!source.comments.isEmpty()) {
+      comments = new ArrayList<>(source.comments.size());
+      for (var comment : source.comments) {
+        comments.add(new RawInstructionComment(comment));
+      }
+    }
+  }
 
   public RawInstruction(
       final IAddress address,
@@ -43,7 +60,15 @@ public class RawInstruction {
     this.maxMnemonicLen = maxMnemonicLen;
     this.taggedOperandDisassembly = checkNotNull(taggedOperandDisassembly);
     this.callTargetAddresses = checkNotNull(callTargetAddr);
-    this.comments = checkNotNull(comments);
+    // A reader can supply the same imported comment to multiple independently edited rows.
+    if (checkNotNull(comments).isEmpty()) {
+      this.comments = List.of();
+    } else {
+      this.comments = new ArrayList<>(comments.size());
+      for (var comment : comments) {
+        this.comments.add(new RawInstructionComment(comment.getText(), comment.getPlacement()));
+      }
+    }
   }
 
   public IAddress getAddress() {
@@ -81,27 +106,44 @@ public class RawInstruction {
   }
 
   public boolean hasComments() {
-    return !comments.isEmpty();
+    for (var comment : comments) {
+      if (!comment.getText().isEmpty()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public boolean isCall() {
     return callTargetAddresses.length > 0;
   }
 
-  public void setComment(final String text, final ECommentPlacement commentPlacement) {
-    if (!comments.isEmpty()) {
-      if (text.isEmpty()) {
-        comments.removeIf(comment -> comment.getPlacement() == commentPlacement);
-      } else {
-        for (final RawInstructionComment comment : comments) {
-          if (comment.getPlacement() == commentPlacement) {
-            comment.setText(text);
-            break;
-          }
-        }
+  public String getComment(ECommentPlacement placement) {
+    for (var comment : comments) {
+      if (comment.getPlacement() == placement) {
+        return comment.getText();
       }
-    } else if (!"".equals(text)) {
-      comments.add(new RawInstructionComment(text, commentPlacement));
+    }
+    return "";
+  }
+
+  public void setComment(final String text, final ECommentPlacement commentPlacement) {
+    checkNotNull(text);
+    checkNotNull(commentPlacement);
+    for (var comment : comments) {
+      if (comment.getPlacement() == commentPlacement) {
+        // Retain a cleared comment until its database deletion has been committed.
+        comment.setText(text);
+        return;
+      }
+    }
+    if (!text.isEmpty()) {
+      var comment = new RawInstructionComment("", commentPlacement);
+      comment.setText(text);
+      if (comments.isEmpty()) {
+        comments = new ArrayList<>(2);
+      }
+      comments.add(comment);
     }
   }
 }

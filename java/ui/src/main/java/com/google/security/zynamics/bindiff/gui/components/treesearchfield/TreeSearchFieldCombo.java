@@ -17,8 +17,7 @@ package com.google.security.zynamics.bindiff.gui.components.treesearchfield;
 import com.google.security.zynamics.bindiff.gui.components.TextComponentUtils;
 import com.google.security.zynamics.zylib.general.ListenerProvider;
 import com.google.security.zynamics.zylib.gui.comboboxes.memorybox.JMemoryBox;
-import java.awt.event.KeyEvent;
-import java.awt.event.KeyListener;
+import java.awt.event.ActionListener;
 import javax.swing.JTextField;
 
 public class TreeSearchFieldCombo extends JMemoryBox {
@@ -26,7 +25,8 @@ public class TreeSearchFieldCombo extends JMemoryBox {
 
   private final ListenerProvider<ITreeSearchFieldListener> listeners = new ListenerProvider<>();
 
-  private final InternalKeyListener listener = new InternalKeyListener();
+  private final ActionListener listener = event -> applySearch();
+  private boolean adding;
 
   private String lastSearchString = "";
 
@@ -35,7 +35,10 @@ public class TreeSearchFieldCombo extends JMemoryBox {
 
     final JTextField textField = (JTextField) getEditor().getEditorComponent();
     TextComponentUtils.addDefaultEditorActions(textField);
-    textField.addKeyListener(listener);
+    textField.getAccessibleContext().setAccessibleName("Filter nodes by name or address");
+    textField.setToolTipText("Filter nodes by name or address");
+    setPrototypeDisplayValue("00000000");
+    addActionListener(listener);
   }
 
   private String getText() {
@@ -48,40 +51,32 @@ public class TreeSearchFieldCombo extends JMemoryBox {
 
   public void clear() {
     setSelectedItem("");
-
-    lastSearchString = "";
   }
 
   public void dispose() {
-    getEditor().getEditorComponent().removeKeyListener(listener);
+    removeActionListener(listener);
   }
 
   public void removeListener(final ITreeSearchFieldListener listener) {
     listeners.removeListener(listener);
   }
 
-  private class InternalKeyListener implements KeyListener {
-    @Override
-    public void keyPressed(final KeyEvent event) {}
-
-    @Override
-    public void keyReleased(final KeyEvent event) {}
-
-    @Override
-    public void keyTyped(final KeyEvent event) {
-      if (event.getKeyChar() == '\n') {
-        if (!getText().equals(lastSearchString)) {
-          if (!getText().equals("")) {
-            add(getText());
-          }
-
-          for (final ITreeSearchFieldListener listener : listeners) {
-            listener.searchChanged(getText());
-          }
-
-          lastSearchString = getText();
-        }
+  private void applySearch() {
+    String text = getText();
+    if (adding || text.equals(lastSearchString)) {
+      return;
+    }
+    if (!text.isEmpty()) {
+      adding = true;
+      try {
+        add(text);
+      } finally {
+        adding = false;
       }
+    }
+    lastSearchString = text;
+    for (var listener : listeners) {
+      listener.searchChanged(text);
     }
   }
 }

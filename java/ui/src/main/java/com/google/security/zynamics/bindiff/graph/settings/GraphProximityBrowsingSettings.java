@@ -128,18 +128,26 @@ public class GraphProximityBrowsingSettings implements IProximitySettings {
   }
 
   public void setProximityBrowsingChildren(final int childDepth) {
-    if (childDepth == proximityBrowsingChildDepth) {
+    setProximityBrowsingDepths(proximityBrowsingParentDepth, childDepth);
+  }
+
+  public void setProximityBrowsingDepths(int parents, int children) {
+    boolean parentsChanged = parents != proximityBrowsingParentDepth;
+    boolean childrenChanged = children != proximityBrowsingChildDepth;
+    if (!parentsChanged && !childrenChanged) {
       return;
     }
 
-    proximityBrowsingChildDepth = childDepth;
+    // Publish the complete neighborhood before either side recomputes visibility.
+    proximityBrowsingParentDepth = parents;
+    proximityBrowsingChildDepth = children;
 
     for (final IProximitySettingsListener listener : zySettingsListeners) {
-      listener.changedProximityBrowsingDepth(childDepth, getProximityBrowsingParents());
+      listener.changedProximityBrowsingDepth(children, parents);
     }
 
     for (final IGraphSettingsChangedListener listener : settingsListeners) {
-      listener.proximityBrowsingChildDepthChanged(this);
+      listener.proximityBrowsingDepthsChanged(this, parentsChanged, childrenChanged);
     }
   }
 
@@ -160,18 +168,6 @@ public class GraphProximityBrowsingSettings implements IProximitySettings {
   }
 
   public void setProximityBrowsingParents(final int parentDepth) {
-    if (parentDepth == proximityBrowsingParentDepth) {
-      return;
-    }
-
-    proximityBrowsingParentDepth = parentDepth;
-
-    for (final IProximitySettingsListener listener : zySettingsListeners) {
-      listener.changedProximityBrowsingDepth(getProximityBrowsingChildren(), parentDepth);
-    }
-
-    for (final IGraphSettingsChangedListener listener : settingsListeners) {
-      listener.proximityBrowsingParentDepthChanged(this);
-    }
+    setProximityBrowsingDepths(parentDepth, proximityBrowsingChildDepth);
   }
 }

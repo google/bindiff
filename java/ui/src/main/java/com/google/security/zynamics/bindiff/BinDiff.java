@@ -332,6 +332,10 @@ public class BinDiff {
           (e, response) -> {
             if (controller != null) {
               controller.exitBinDiff();
+              // A successful exit terminates the process. A canceled or failed save returns here.
+              response.cancelQuit();
+            } else {
+              response.performQuit();
             }
           });
     } catch (UnsupportedOperationException e) {

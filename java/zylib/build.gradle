@@ -13,8 +13,7 @@
 // limitations under the License.
 
 dependencies {
-    implementation ':y:'
-    implementation ':ysvg:'
+    implementation 'org.apache.xmlgraphics:batik-svggen:1.19'
     implementation 'com.google.guava:guava:33.6.0-jre'
     implementation group: 'javax.xml.bind', name: 'jaxb-api', version: '2.3.1'
 }

@@ -16,11 +16,19 @@ package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditio
 
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.Criterion;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.CriterionCreator;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
+import java.util.function.Function;
 
 public class TextCriterionCreator implements CriterionCreator {
+  private final Function<IViewNode<?>, String> label;
+
+  public TextCriterionCreator(Function<IViewNode<?>, String> label) {
+    this.label = label;
+  }
+
   @Override
   public Criterion createCriterion() {
-    return new TextCriterion();
+    return new TextCriterion(label);
   }
 
   @Override

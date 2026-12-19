@@ -16,19 +16,20 @@ package com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.actions;
 
 import static com.google.common.base.Preconditions.checkNotNull;
 
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanelFunctions;
+import com.google.security.zynamics.bindiff.graph.helpers.GraphSelector;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewCommands;
 import java.awt.event.ActionEvent;
 import javax.swing.AbstractAction;
 
 public class SelectChildrenAction extends AbstractAction {
-  private final ViewTabPanelFunctions controller;
+  private final GraphViewCommands controller;
 
-  public SelectChildrenAction(final ViewTabPanelFunctions controller) {
+  public SelectChildrenAction(final GraphViewCommands controller) {
     this.controller = checkNotNull(controller);
   }
 
   @Override
   public void actionPerformed(final ActionEvent event) {
-    controller.selectChildren();
+    controller.changeSelection(GraphSelector.CHILDREN);
   }
 }

@@ -36,6 +36,7 @@ public class JCriterionTreeModel extends DefaultTreeModel {
   private final List<CriterionCreator> criteria;
   private ExpressionTreeActionProvider actionProvider;
   private final JTree jtree;
+  private final ICriterionTreeListener internalTreeListener = new CriterionTreeListener();
 
   public JCriterionTreeModel(
       final JTree jtree, final CriterionTree criterionTree, final List<CriterionCreator> criteria) {
@@ -43,7 +44,6 @@ public class JCriterionTreeModel extends DefaultTreeModel {
 
     this.jtree = jtree;
     this.criteria = criteria;
-    ICriterionTreeListener internalTreeListener = new CriterionTreeListener();
     criterionTree.addListener(internalTreeListener);
   }
 
@@ -101,7 +101,6 @@ public class JCriterionTreeModel extends DefaultTreeModel {
   public void sortChildren(final AbstractCriterionTreeNode parentNode) {
     final List<AbstractCriterionTreeNode> operators = new ArrayList<>();
     final List<AbstractCriterionTreeNode> conditions = new ArrayList<>();
-    final List<AbstractCriterionTreeNode> minus = new ArrayList<>();
 
     final Enumeration<?> children = parentNode.children();
     while (children.hasMoreElements()) {
@@ -122,10 +121,6 @@ public class JCriterionTreeModel extends DefaultTreeModel {
       child.setParent(parentNode);
     }
     for (final AbstractCriterionTreeNode child : conditions) {
-      parentNode.add(child);
-      child.setParent(parentNode);
-    }
-    for (final AbstractCriterionTreeNode child : minus) {
       parentNode.add(child);
       child.setParent(parentNode);
     }
@@ -199,9 +194,7 @@ public class JCriterionTreeModel extends DefaultTreeModel {
 
       final AbstractCriterionTreeNode parent = (AbstractCriterionTreeNode) treeNode.getParent();
 
-      parent.remove(treeNode);
-
-      nodeStructureChanged(treeNode);
+      removeNodeFromParent(treeNode);
 
       jtree.setSelectionPath(new TreePath(parent.getPath()));
     }

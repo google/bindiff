@@ -27,6 +27,7 @@ import com.google.security.zynamics.bindiff.graph.labelcontent.editableline.Inst
 import com.google.security.zynamics.bindiff.graph.labelcontent.editableline.InstructionObject;
 import com.google.security.zynamics.bindiff.graph.labelcontent.editableline.PlaceholderObject;
 import com.google.security.zynamics.bindiff.project.matches.BasicBlockMatchData;
+import com.google.security.zynamics.bindiff.project.matches.DiffMetadata;
 import com.google.security.zynamics.bindiff.project.matches.FunctionMatchData;
 import com.google.security.zynamics.bindiff.project.matches.InstructionMatchData;
 import com.google.security.zynamics.bindiff.project.rawflowgraph.RawBasicBlock;
@@ -45,7 +46,6 @@ import com.google.security.zynamics.zylib.gui.zygraph.realizers.CStyleRunData;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.ECommentPlacement;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.IZyEditableObject;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.KeyBehaviours.Tokenizer.CMultiCommentLineTokenizer;
-import com.google.security.zynamics.zylib.gui.zygraph.realizers.ZyLabelContent;
 import com.google.security.zynamics.zylib.gui.zygraph.realizers.ZyLineContent;
 import com.google.security.zynamics.zylib.strings.StringHelper;
 import java.awt.Color;
@@ -54,6 +54,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.function.Consumer;
 
 public class ViewCodeNodeBuilder {
   private static final String ABOVE_INSTRUCTION_COMMENT_ESCAPE_STRING = "// ";
@@ -61,7 +62,7 @@ public class ViewCodeNodeBuilder {
   private static final String BASICBLOCK_COMMENT_HEADLINE_STRING = "// Basic Block Comment: ";
   private static final String BASICBLOCK_COMMENT_ESCAPE_STRING = "// ";
 
-  public static final int MAX_MNEMONIC_SIZE = 12;
+  public static final int MAX_MNEMONIC_SIZE = DiffMetadata.MAX_MNEMONIC_SIZE;
 
   private static final String PADDING_AFTER_ADDRESS = "   ";
 
@@ -103,7 +104,7 @@ public class ViewCodeNodeBuilder {
   private static void buildBasicblockComments(
       final RawBasicBlock priBasicblock,
       final RawBasicBlock secBasicblock,
-      final ZyLabelContent labelContent,
+      final Consumer<ZyLineContent> labelContent,
       final ESide side) {
     int maxInsertLinesCounter = 0;
 
@@ -119,7 +120,7 @@ public class ViewCodeNodeBuilder {
     final RawBasicBlock basicblock = side == ESide.PRIMARY ? priBasicblock : secBasicblock;
 
     for (final ZyLineContent line : buildBasicblockComment(basicblock, maxInsertLinesCounter)) {
-      labelContent.addLineContent(line);
+      labelContent.accept(line);
     }
   }
 
@@ -127,12 +128,12 @@ public class ViewCodeNodeBuilder {
       final RawBasicBlock priBasicblock,
       final RawBasicBlock secBasicblock,
       final List<Pair<IAddress, IAddress>> instructionAddrPairs,
-      final ZyLabelContent content,
+      final Consumer<ZyLineContent> content,
       final ESide side) {
     final List<ZyLineContent> lines = new ArrayList<>();
 
     if (side == ESide.PRIMARY) {
-      content.addLineContent(buildHeadline(priBasicblock));
+      content.accept(buildHeadline(priBasicblock));
       final int maxOperandLength = priBasicblock.getMaxOperandLength();
 
       for (final Pair<IAddress, IAddress> instrPair : instructionAddrPairs) {
@@ -163,7 +164,7 @@ public class ViewCodeNodeBuilder {
                 rightCommentLineCount));
       }
     } else {
-      content.addLineContent(buildHeadline(secBasicblock));
+      content.accept(buildHeadline(secBasicblock));
       final int maxOperandLength = secBasicblock.getMaxOperandLength();
 
       for (final Pair<IAddress, IAddress> instrPair : instructionAddrPairs) {
@@ -196,7 +197,7 @@ public class ViewCodeNodeBuilder {
     }
 
     for (final ZyLineContent line : lines) {
-      content.addLineContent(line);
+      content.accept(line);
     }
 
     buildBasicblockComments(priBasicblock, secBasicblock, content, side);
@@ -461,8 +462,8 @@ public class ViewCodeNodeBuilder {
   }
 
   private static void buildUnmatchedCodeNodeContent(
-      final RawBasicBlock basicblock, final ZyLabelContent content) {
-    content.addLineContent(buildHeadline(basicblock));
+      final RawBasicBlock basicblock, final Consumer<ZyLineContent> content) {
+    content.accept(buildHeadline(basicblock));
 
     final List<ZyLineContent> lines = new ArrayList<>();
 
@@ -473,7 +474,7 @@ public class ViewCodeNodeBuilder {
     }
 
     for (final ZyLineContent line : lines) {
-      content.addLineContent(line);
+      content.accept(line);
     }
 
     buildBasicblockComments(
@@ -714,6 +715,9 @@ public class ViewCodeNodeBuilder {
 
       if (instruction.hasComments()) {
         for (final RawInstructionComment comment : instruction.getComments()) {
+          if (comment.getText().isEmpty()) {
+            continue;
+          }
           if (comment.getPlacement() == ECommentPlacement.ABOVE_LINE) {
             aboveComment = comment;
           } else if (comment.getPlacement() == ECommentPlacement.BEHIND_LINE) {
@@ -799,7 +803,7 @@ public class ViewCodeNodeBuilder {
       final RawCombinedFlowGraph<RawCombinedBasicBlock, RawCombinedJump<RawCombinedBasicBlock>>
           combinedFlowgraph,
       final RawCombinedBasicBlock combinedBasicblock,
-      final ZyLabelContent basicblockContent,
+      final Consumer<ZyLineContent> basicblockContent,
       final ESide side) {
     final RawBasicBlock primaryBasicblock = combinedBasicblock.getRawNode(ESide.PRIMARY);
     final RawBasicBlock secondaryBasicblock = combinedBasicblock.getRawNode(ESide.SECONDARY);

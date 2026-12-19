@@ -15,218 +15,91 @@
 package com.google.security.zynamics.bindiff.gui.dialogs.searchresultsdialog;
 
 import com.google.security.zynamics.bindiff.enums.ESide;
-import com.google.security.zynamics.bindiff.graph.GraphsContainer;
 import com.google.security.zynamics.bindiff.graph.searchers.SearchResult;
-import com.google.security.zynamics.bindiff.gui.components.graphsearchfield.GraphSearchField;
-import com.google.security.zynamics.bindiff.gui.components.graphsearchfield.IGraphSearchFieldListener;
-import com.google.security.zynamics.bindiff.gui.dialogs.BaseDialog;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.edges.ZyGraphEdge;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.nodes.ZyGraphNode;
-import java.awt.BorderLayout;
-import java.awt.Color;
+import com.google.security.zynamics.bindiff.resources.Fonts;
+import java.awt.Dimension;
 import java.awt.Window;
-import java.util.ArrayList;
 import java.util.List;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
+import java.util.function.Consumer;
+import javax.swing.JDialog;
 import javax.swing.JScrollPane;
-import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
-import javax.swing.border.EmptyBorder;
-import javax.swing.border.LineBorder;
-import javax.swing.event.ListSelectionEvent;
-import javax.swing.event.ListSelectionListener;
-import javax.swing.table.DefaultTableModel;
+import javax.swing.table.AbstractTableModel;
 
-public class SearchResultsDialog extends BaseDialog {
-  private final JTabbedPane tabbedPane = new JTabbedPane();
-
-  private final JTable primaryTable = new JTable();
-  private final JTable secondaryTable = new JTable();
-
-  private final JLabel primaryResultsLabel = new JLabel("");
-  private final JLabel secondaryResultsLabel = new JLabel("");
-
-  private final InternalTableListener listener = new InternalTableListener();
-
-  private final IGraphSearchFieldListener searchListener = new InternalSearchListener();
-
-  private final GraphSearchField searchField;
-
-  private boolean wasVisible = false;
-
-  public SearchResultsDialog(final Window parent, final GraphSearchField searchField) {
-    super(parent, "Search Results");
-    setModal(false);
-
-    this.searchField = searchField;
-    setResults(searchField.getGraphs());
-
-    setLayout(new BorderLayout());
-
-    searchField.addListener(searchListener);
-
-    primaryTable.setDefaultRenderer(Object.class, new SearchResultsCellRenderer());
-    primaryTable.getSelectionModel().addListSelectionListener(listener);
-
-    primaryTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-
-    secondaryTable.setDefaultRenderer(Object.class, new SearchResultsCellRenderer());
-    secondaryTable.getSelectionModel().addListSelectionListener(listener);
-
-    secondaryTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-
-    init();
-
-    setSize(400, 400);
+/** Non-modal results for the current tab. Each row names the original side and line. */
+public final class SearchResultsDialog extends JDialog {
+  public SearchResultsDialog(Window owner, JTable table) {
+    super(owner, "Search Results");
+    add(new JScrollPane(table));
+    setSize(new Dimension(680, 400));
+    setLocationRelativeTo(owner);
   }
 
-  private void fillUpTableData(final List<SearchResult> searchResults, final Object[][] tableData) {
-    int counter = 0;
-
-    Color color = null;
-    Object lastObject = null;
-
-    for (final SearchResult result : searchResults) {
-      if (lastObject == null || lastObject != result.getObject()) {
-        lastObject = result.getObject();
-
-        if (color == null || color.equals(Color.WHITE)) {
-          color = new Color(242, 242, 242);
-        } else {
-          color = Color.WHITE;
-        }
-      }
-
-      result.setObjectMarkerColor(color);
-
-      if (result.getObject() instanceof ZyGraphNode<?>) {
-        tableData[counter++][0] = result;
-      } else if (result.getObject() instanceof ZyGraphEdge<?, ?, ?>) {
-        tableData[counter++][0] = result;
-      }
-    }
+  public static JTable createTable(List<SearchResult> hits, Consumer<SearchResult> navigate) {
+    var table = new JTable(new Results(hits));
+    table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    table.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
+    table.setRowHeight(table.getFontMetrics(Fonts.NORMAL_FONT).getHeight() + 4);
+    table.setDefaultRenderer(SearchResult.class, new SearchResultsCellRenderer());
+    table.getColumnModel().getColumn(0).setPreferredWidth(90);
+    table.getColumnModel().getColumn(1).setPreferredWidth(165);
+    table.getColumnModel().getColumn(2).setPreferredWidth(60);
+    table.getColumnModel().getColumn(3).setPreferredWidth(335);
+    table
+        .getSelectionModel()
+        .addListSelectionListener(
+            event -> {
+              int row = table.getSelectedRow();
+              if (!event.getValueIsAdjusting() && row >= 0) {
+                navigate.accept(hits.get(table.convertRowIndexToModel(row)));
+              }
+            });
+    return table;
   }
 
-  private void removAllRows(final JTable table) {
-    final DefaultTableModel dm = (DefaultTableModel) table.getModel();
-    dm.getDataVector().removeAllElements();
-  }
+  private static final class Results extends AbstractTableModel {
+    private static final String[] COLUMNS = {"Side", "Address", "Line", "Match"};
+    private final List<SearchResult> hits;
 
-  private void setResults(final GraphsContainer graphs) {
-    final List<SearchResult> primaryResults = new ArrayList<>();
-    primaryResults.addAll(graphs.getPrimaryGraph().getGraphSearcher().getSubObjectResults());
-
-    final List<SearchResult> secondaryResults = new ArrayList<>();
-    secondaryResults.addAll(graphs.getSecondaryGraph().getGraphSearcher().getSubObjectResults());
-
-    final Object[][] primaryData = new Object[primaryResults.size()][1];
-    final Object[][] secondaryData = new Object[secondaryResults.size()][1];
-
-    fillUpTableData(primaryResults, primaryData);
-    fillUpTableData(secondaryResults, secondaryData);
-
-    primaryTable.setModel(new CResultsTableModel(primaryData, new String[] {"Primary Results"}));
-    secondaryTable.setModel(
-        new CResultsTableModel(secondaryData, new String[] {"Secondary Results"}));
-
-    primaryResultsLabel.setText(String.format("%d search results", primaryData.length));
-    secondaryResultsLabel.setText(String.format("%d search results", secondaryData.length));
-  }
-
-  private void init() {
-    tabbedPane.setFocusable(false);
-
-    final JPanel mainPanel = new JPanel(new BorderLayout());
-    mainPanel.add(tabbedPane, BorderLayout.CENTER);
-
-    final JPanel primaryScrollPanel = new JPanel(new BorderLayout());
-    primaryScrollPanel.setBorder(new EmptyBorder(2, 2, 2, 1));
-    primaryScrollPanel.add(new JScrollPane(primaryTable), BorderLayout.CENTER);
-
-    final JPanel secondaryScrollPanel = new JPanel(new BorderLayout());
-    secondaryScrollPanel.setBorder(new EmptyBorder(2, 2, 2, 1));
-    secondaryScrollPanel.add(new JScrollPane(secondaryTable), BorderLayout.CENTER);
-
-    final JPanel primaryPanel = new JPanel(new BorderLayout());
-    primaryPanel.setBorder(new LineBorder(Color.GRAY));
-    primaryPanel.add(primaryScrollPanel, BorderLayout.CENTER);
-    primaryResultsLabel.setBorder(new EmptyBorder(2, 2, 5, 2));
-    primaryPanel.add(primaryResultsLabel, BorderLayout.SOUTH);
-
-    tabbedPane.add("Primary", primaryPanel);
-
-    final JPanel secondaryPanel = new JPanel(new BorderLayout());
-    secondaryPanel.setBorder(new LineBorder(Color.GRAY));
-    secondaryPanel.add(secondaryScrollPanel, BorderLayout.CENTER);
-    secondaryResultsLabel.setBorder(new EmptyBorder(2, 2, 5, 1));
-    secondaryPanel.add(secondaryResultsLabel, BorderLayout.SOUTH);
-
-    tabbedPane.add("Secondary", secondaryPanel);
-
-    add(mainPanel, BorderLayout.CENTER);
-  }
-
-  public boolean getReshowDialog() {
-    return wasVisible;
-  }
-
-  public void setReshowDialog(final boolean unhide) {
-    wasVisible = unhide;
-  }
-
-  private class CResultsTableModel extends DefaultTableModel {
-    public CResultsTableModel(final Object[][] data, final String[] strings) {
-      super(data, strings);
+    Results(List<SearchResult> hits) {
+      this.hits = hits;
     }
 
     @Override
-    public boolean isCellEditable(final int row, final int col) {
-      return false;
-    }
-  }
-
-  private class InternalSearchListener implements IGraphSearchFieldListener {
-    @Override
-    public void cleaned() {
-      searched();
+    public int getRowCount() {
+      return hits.size();
     }
 
     @Override
-    public void searched() {
-      removAllRows(primaryTable);
-      removAllRows(secondaryTable);
-
-      setResults(searchField.getGraphs());
-
-      primaryTable.updateUI();
-      secondaryTable.updateUI();
-
-      primaryResultsLabel.updateUI();
-      secondaryResultsLabel.updateUI();
+    public int getColumnCount() {
+      return COLUMNS.length;
     }
-  }
 
-  private class InternalTableListener implements ListSelectionListener {
     @Override
-    public void valueChanged(final ListSelectionEvent event) {
-      if (tabbedPane.getSelectedIndex() == 0) {
-        final int selectedResult = primaryTable.getSelectedRow();
+    public String getColumnName(int column) {
+      return COLUMNS[column];
+    }
 
-        if (selectedResult == -1) {
-          return;
-        }
+    @Override
+    public Class<?> getColumnClass(int column) {
+      return column == 3 ? SearchResult.class : column == 2 ? Integer.class : String.class;
+    }
 
-        searchField.jumpToIndex(selectedResult, ESide.PRIMARY);
-      } else {
-        final int selectedResult = secondaryTable.getSelectedRow();
-
-        if (selectedResult == -1) {
-          return;
-        }
-
-        searchField.jumpToIndex(selectedResult, ESide.SECONDARY);
+    @Override
+    public Object getValueAt(int row, int column) {
+      var hit = hits.get(row);
+      switch (column) {
+        case 0:
+          return hit.getSide() == ESide.PRIMARY ? "Primary" : "Secondary";
+        case 1:
+          return hit.getNode().getAddress(hit.getSide()).toHexString();
+        case 2:
+          return hit.getLine() + 1;
+        case 3:
+          return hit;
+        default:
+          throw new IndexOutOfBoundsException();
       }
     }
   }

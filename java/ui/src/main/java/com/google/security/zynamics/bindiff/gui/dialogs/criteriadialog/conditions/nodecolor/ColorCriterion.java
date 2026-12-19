@@ -14,14 +14,13 @@
 
 package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.nodecolor;
 
-import static com.google.common.base.Preconditions.checkNotNull;
-
-import com.google.security.zynamics.bindiff.graph.AbstractGraphsContainer;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditions.ConditionCriterion;
 import com.google.security.zynamics.bindiff.utils.ResourceUtils;
-import com.google.security.zynamics.zylib.gui.zygraph.nodes.CViewNode;
-import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.nodes.ZyGraphNode;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
 import java.awt.Color;
+import java.util.List;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JPanel;
@@ -31,26 +30,17 @@ public class ColorCriterion extends ConditionCriterion {
       ResourceUtils.getImageIcon("data/selectbycriteriaicons/color-condition.png");
 
   private final ColorCriterionPanel panel;
+  private final Supplier<List<Color>> colors;
 
-  private final AbstractGraphsContainer graphs;
-
-  public ColorCriterion(final AbstractGraphsContainer graphs) {
-    checkNotNull(graphs);
-
-    panel = new ColorCriterionPanel(this);
-
-    this.graphs = graphs;
-  }
-
-  private JPanel getCriterionPanel(final AbstractGraphsContainer graphs) {
-    panel.updateColors(graphs);
-
-    return panel;
+  public ColorCriterion(Supplier<List<Color>> colors) {
+    this.colors = colors;
+    panel = new ColorCriterionPanel(this, colors.get());
   }
 
   @Override
   public JPanel getCriterionPanel() {
-    return getCriterionPanel(graphs);
+    panel.updateColors(colors.get());
+    return panel;
   }
 
   public Color getColor() {
@@ -68,8 +58,9 @@ public class ColorCriterion extends ConditionCriterion {
   }
 
   @Override
-  public boolean matches(final ZyGraphNode<? extends CViewNode<?>> node) {
-    return node.getRawNode().getColor().equals(getColor());
+  public Predicate<IViewNode<?>> predicate() {
+    Color color = getColor();
+    return node -> color.equals(node.getColor());
   }
 
   public void update() {

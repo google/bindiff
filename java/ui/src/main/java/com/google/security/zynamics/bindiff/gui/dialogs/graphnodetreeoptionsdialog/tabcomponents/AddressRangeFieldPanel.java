@@ -59,7 +59,8 @@ public class AddressRangeFieldPanel extends JPanel {
   }
 
   public IAddress getValue() {
-    return new CAddress(textField.getText(), 16);
+    String value = textField.getText();
+    return value.isEmpty() ? defaultAddress : new CAddress(value, 16);
   }
 
   public void init() {

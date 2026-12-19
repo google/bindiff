@@ -18,32 +18,32 @@ import static com.google.common.base.Preconditions.checkNotNull;
 
 import com.google.security.zynamics.bindiff.gui.tabpanels.TabPanelManager;
 import com.google.security.zynamics.bindiff.gui.tabpanels.projecttabpanel.WorkspaceTabPanelFunctions;
-import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.ViewTabPanel;
+import com.google.security.zynamics.bindiff.gui.tabpanels.viewtabpanel.GraphViewTab;
 import java.awt.event.ActionEvent;
 import java.util.LinkedHashSet;
 import javax.swing.AbstractAction;
 
 public class CloseAllViewsAction extends AbstractAction {
   private final WorkspaceTabPanelFunctions controller;
-  private final ViewTabPanel dontClosePanel;
+  private final GraphViewTab dontClosePanel;
 
   public CloseAllViewsAction(final WorkspaceTabPanelFunctions controller) {
     this(controller, null);
   }
 
   public CloseAllViewsAction(
-      final WorkspaceTabPanelFunctions controller, final ViewTabPanel dontClosePanel) {
+      final WorkspaceTabPanelFunctions controller, final GraphViewTab dontClosePanel) {
     this.controller = checkNotNull(controller);
     this.dontClosePanel = dontClosePanel;
   }
 
   @Override
   public void actionPerformed(final ActionEvent e) {
-    final LinkedHashSet<ViewTabPanel> tabPanelsToClose = new LinkedHashSet<>();
+    final LinkedHashSet<GraphViewTab> tabPanelsToClose = new LinkedHashSet<>();
 
     final TabPanelManager tabPanelManager =
         controller.getMainWindow().getController().getTabPanelManager();
-    for (final ViewTabPanel tabPanel : tabPanelManager.getViewTabPanels()) {
+    for (final GraphViewTab tabPanel : tabPanelManager.getViewTabPanels()) {
       if (dontClosePanel != null && dontClosePanel == tabPanel) {
         continue;
       }

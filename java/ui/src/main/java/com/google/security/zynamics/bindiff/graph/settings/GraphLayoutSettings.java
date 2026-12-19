@@ -14,18 +14,14 @@
 
 package com.google.security.zynamics.bindiff.graph.settings;
 
-import static com.google.common.base.Preconditions.checkNotNull;
-
 import com.google.common.flogger.FluentLogger;
 import com.google.security.zynamics.bindiff.config.GraphViewSettingsConfigItem;
 import com.google.security.zynamics.bindiff.enums.ECircularLayoutStyle;
 import com.google.security.zynamics.bindiff.enums.EGraphLayout;
 import com.google.security.zynamics.bindiff.enums.ELayoutOrientation;
 import com.google.security.zynamics.bindiff.enums.EOrthogonalLayoutStyle;
-import com.google.security.zynamics.bindiff.graph.layout.LayoutCreator;
 import com.google.security.zynamics.zylib.general.ListenerProvider;
 import com.google.security.zynamics.zylib.yfileswrap.gui.zygraph.settings.ILayoutSettings;
-import y.layout.CanonicMultiStageLayouter;
 
 public class GraphLayoutSettings implements ILayoutSettings {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
@@ -54,8 +50,6 @@ public class GraphLayoutSettings implements ILayoutSettings {
   private ECircularLayoutStyle circularLayoutStyle;
   private int circularLayoutMinNodeDistance;
 
-  private CanonicMultiStageLayouter currentLayouter;
-
   private final ListenerProvider<IGraphSettingsChangedListener> settingsListeners =
       new ListenerProvider<>();
 
@@ -74,20 +68,12 @@ public class GraphLayoutSettings implements ILayoutSettings {
 
     hierarchicalOrthogonalEdgeRouting = initialSettings.getHierarchicalOrthogonalEdgeRouting();
     hierarchicalLayoutOrientation = initialSettings.getHierarchicalOrientation();
-    hierarchicalLayoutMinLayerDistance = initialSettings.getHierarchicalMinimumNodeDistance();
-    hierarchicalLayoutMinNodeDistance = initialSettings.getHierarchicalMinimumLayerDistance();
+    hierarchicalLayoutMinLayerDistance = initialSettings.getHierarchicalMinimumLayerDistance();
+    hierarchicalLayoutMinNodeDistance = initialSettings.getHierarchicalMinimumNodeDistance();
 
     orthogonalLayoutStyle = initialSettings.getOrthogonalLayoutStyle();
     orthogonalLayoutOrientation = initialSettings.getOrthogonalOrientation();
     orthogonalLayoutMinNodeDistance = initialSettings.getOrthogonalMinimumNodeDistance();
-
-    updateLayouter();
-  }
-
-  private void setCurrentLayouter(final CanonicMultiStageLayouter layouter) {
-    checkNotNull(layouter);
-
-    currentLayouter = layouter;
   }
 
   protected void addListener(final IGraphSettingsChangedListener listener) {
@@ -128,11 +114,6 @@ public class GraphLayoutSettings implements ILayoutSettings {
 
   public ECircularLayoutStyle getCircularLayoutStyle() {
     return circularLayoutStyle;
-  }
-
-  @Override
-  public CanonicMultiStageLayouter getCurrentLayouter() {
-    return currentLayouter;
   }
 
   public EGraphLayout getDefaultGraphLayout() {
@@ -176,11 +157,11 @@ public class GraphLayoutSettings implements ILayoutSettings {
   }
 
   public void setAnimateLayout(final boolean animateLayout) {
-    if (animateLayout == (animationSpeed > 0)) {
+    if (lastAnimationSpeed <= 0 || animateLayout == getAnimateLayout()) {
       return;
     }
 
-    animationSpeed = lastAnimationSpeed;
+    animationSpeed = animateLayout ? lastAnimationSpeed : 0;
 
     for (final IGraphSettingsChangedListener listener : settingsListeners) {
       listener.layoutAnimationChanged(this);
@@ -217,7 +198,6 @@ public class GraphLayoutSettings implements ILayoutSettings {
     }
 
     defaultGraphLayout = layout;
-    updateLayouter();
 
     for (final IGraphSettingsChangedListener listener : settingsListeners) {
       listener.layoutChanged(this);
@@ -329,19 +309,6 @@ public class GraphLayoutSettings implements ILayoutSettings {
 
     for (final IGraphSettingsChangedListener listener : settingsListeners) {
       listener.visibilityWarningThresholdChanged(this);
-    }
-  }
-
-  public void updateLayouter() {
-    switch (getDefaultGraphLayout()) {
-      case HIERARCHICAL:
-        setCurrentLayouter(LayoutCreator.getHierarchicalLayout(this));
-        break;
-      case ORTHOGONAL:
-        setCurrentLayouter(LayoutCreator.getOrthogonalLayout(this));
-        break;
-      default:
-        setCurrentLayouter(LayoutCreator.getCircularLayout(this));
     }
   }
 }

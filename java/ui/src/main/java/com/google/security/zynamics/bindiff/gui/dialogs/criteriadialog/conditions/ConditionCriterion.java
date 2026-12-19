@@ -16,8 +16,12 @@ package com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.conditio
 
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.AbstractCriterion;
 import com.google.security.zynamics.bindiff.gui.dialogs.criteriadialog.criterion.CriterionType;
+import com.google.security.zynamics.zylib.gui.zygraph.nodes.IViewNode;
+import java.util.function.Predicate;
 
 public abstract class ConditionCriterion extends AbstractCriterion {
+  public abstract Predicate<IViewNode<?>> predicate();
+
   @Override
   public CriterionType getType() {
     return CriterionType.CONDITION;

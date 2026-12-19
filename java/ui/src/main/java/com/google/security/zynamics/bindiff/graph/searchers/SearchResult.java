@@ -14,73 +14,78 @@
 
 package com.google.security.zynamics.bindiff.graph.searchers;
 
-import com.google.security.zynamics.zylib.gui.zygraph.realizers.CStyleRunData;
-import java.awt.Color;
+import com.google.security.zynamics.bindiff.enums.ESide;
+import com.google.security.zynamics.bindiff.graph.nodes.CombinedViewNode;
 import java.util.List;
+import java.util.regex.Matcher;
 
-public class SearchResult {
+/** One occurrence in a displayed label. An address alone cannot identify an unmatched node. */
+public final class SearchResult {
+  private final CombinedViewNode node;
+  private final ESide side;
   private final int line;
-  private final int index;
+  private final int position;
   private final int length;
-
-  private final List<CStyleRunData> originalTextBackgroundStyleRun;
-  private final Color originalBorderColor;
-
-  private final Object object;
   private final String text;
 
-  private Color objectMarkerColor = Color.WHITE;
-
-  public SearchResult(
-      final Object object,
-      final int line,
-      final int index,
-      final int length,
-      final String text,
-      final List<CStyleRunData> textBackgroundStyleRun,
-      final Color originalBorderColor) {
-    this.object = object;
+  private SearchResult(
+      CombinedViewNode node, ESide side, int line, int position, int length, String text) {
+    this.node = node;
+    this.side = side;
     this.line = line;
-    this.index = index;
+    this.position = position;
     this.length = length;
     this.text = text;
-    this.originalTextBackgroundStyleRun = textBackgroundStyleRun;
-    this.originalBorderColor = originalBorderColor;
   }
 
-  public int getLength() {
-    return length;
+  public static void collect(
+      List<SearchResult> hits, CombinedViewNode node, ESide side, String label, Matcher matcher) {
+    matcher.reset(label);
+    int line = 0;
+    for (int start = 0; start < label.length(); ) {
+      int end = label.indexOf('\n', start);
+      if (end < 0) {
+        end = label.length();
+      }
+      matcher.region(start, end);
+      String text = null;
+      while (matcher.find()) {
+        if (matcher.start() == matcher.end()) {
+          continue;
+        }
+        if (text == null) {
+          text = label.substring(start, end);
+        }
+        hits.add(
+            new SearchResult(
+                node, side, line, matcher.start() - start, matcher.end() - matcher.start(), text));
+      }
+      start = end + 1;
+      line++;
+    }
+  }
+
+  public CombinedViewNode getNode() {
+    return node;
+  }
+
+  public ESide getSide() {
+    return side;
   }
 
   public int getLine() {
     return line;
   }
 
-  public Object getObject() {
-    return object;
-  }
-
-  public Color getObjectMarkerColor() {
-    return objectMarkerColor;
-  }
-
-  public Color getOriginalBorderColor() {
-    return originalBorderColor;
-  }
-
-  public List<CStyleRunData> getOriginalTextBackgroundStyleRun() {
-    return originalTextBackgroundStyleRun;
-  }
-
   public int getPosition() {
-    return index;
+    return position;
+  }
+
+  public int getLength() {
+    return length;
   }
 
   public String getText() {
     return text;
-  }
-
-  public void setObjectMarkerColor(final Color color) {
-    objectMarkerColor = color;
   }
 }

@@ -57,6 +57,16 @@ public interface IGraphSettingsChangedListener {
 
   void proximityBrowsingChildDepthChanged(GraphProximityBrowsingSettings settings);
 
+  default void proximityBrowsingDepthsChanged(
+      GraphProximityBrowsingSettings settings, boolean parentsChanged, boolean childrenChanged) {
+    if (parentsChanged) {
+      proximityBrowsingParentDepthChanged(settings);
+    }
+    if (childrenChanged) {
+      proximityBrowsingChildDepthChanged(settings);
+    }
+  }
+
   void proximityBrowsingFrozenChanged(GraphProximityBrowsingSettings settings);
 
   void proximityBrowsingParentDepthChanged(GraphProximityBrowsingSettings settings);
